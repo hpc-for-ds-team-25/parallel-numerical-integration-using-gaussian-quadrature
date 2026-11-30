@@ -19,3 +19,7 @@ Two roads:
     - 8 cores have 63 cells
     - 8 cores have 62 cells
 - One f(x,y,z) function call per iteration
+
+### Data dependences
+- The structure of the function is like the 1D composite, nut with multiple dimensions
+- Thus, the dependences table would be the same, and there is no point in replicating 60+ rows
