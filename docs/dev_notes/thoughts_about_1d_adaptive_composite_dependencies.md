@@ -20,4 +20,4 @@
   - **task pool**
 
 ### Data dependences
-- TODO
+- See gauss_integration_data_deps.ods file
