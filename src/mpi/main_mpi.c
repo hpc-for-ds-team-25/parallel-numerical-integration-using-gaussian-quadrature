@@ -4,6 +4,7 @@
 #include "common/quad_kernels.h"
 #include <mpi.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 
 double integrate_1d_composite(
@@ -14,7 +15,7 @@ double integrate_1d_composite(
     double b,
     long long num_panels,
     const GaussRule* rule,
-    const IntegrationConfig* cfg
+    const ParallelStrategy strategy
 );
 
 double integrate_3d_composite(
@@ -47,8 +48,8 @@ int main (int argc, char** argv) {
     IntegrationConfig cfg;
     int ret = parse_cli(argc, argv, &cfg);
     if (ret != 0) {
-        printf("error on cli parsing: %d\n", ret);
         MPI_Finalize();
+        return ret > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 
     MPI_Finalize();
@@ -63,40 +64,40 @@ double integrate_1d_composite(
     double b,
     long long num_panels,
     const GaussRule* rule,
-    const IntegrationConfig* cfg
+    const ParallelStrategy strategy
 ) {
     int start = 0;
     int end = 0;
     int step = 0;
+    double global_total = 0.0;
 
-    if (cfg->strategy == STRATEGY_BLOCK) {
-        // go from block start to block end, for each rank. step = 1
+    if (strategy == STRATEGY_BLOCK) {
         int base = num_panels / comm_size;
         int rem = num_panels % comm_size;
         int local_n = base + (rank < rem ? 1 : 0);
 
         step = 1;
-        end = start + local_n;
         start = rank * base + (rank < rem ? rank : rem);
+        end = start + local_n;
     } else {
-        // go from i=rank to N, step = rank count
-        start = 0;
+        start = rank;
         end = num_panels;
         step = comm_size;
     }
 
     double h = (b - a) / (double)num_panels;
     double half_h = 0.5 * h;
-    double total = 0.0;
+    double local_total = 0.0;
     double remainder = 0.0;
     for (int i = start; i < end; i += step) {
         double mid = a + i * h + half_h;
         double panel_area = eval_panel_1d_mid(func, mid, half_h, rule);
         double y = panel_area - remainder;
-        double t = total + y;
-        remainder = (t - total) - y;
-        total = t;
+        double t = local_total + y;
+        remainder = (t - local_total) - y;
+        local_total = t;
     }
 
-    return total;
+    MPI_Reduce(&local_total, &global_total, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+    return global_total;
 }
