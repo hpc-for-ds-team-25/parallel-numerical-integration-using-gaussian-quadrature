@@ -3,7 +3,6 @@
 #include "common/integration_config.h"
 #include "common/quad_kernels.h"
 #include <mpi.h>
-#include <stdio.h>
 #include <stdlib.h>
 
 
@@ -52,6 +51,8 @@ int main (int argc, char** argv) {
         return ret > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 
+
+
     MPI_Finalize();
     return 0;
 }
@@ -89,7 +90,7 @@ double integrate_1d_composite(
     double half_h = 0.5 * h;
     double local_total = 0.0;
     double remainder = 0.0;
-    for (int i = start; i < end; i += step) {
+    for (long long i = start; i < end; i += step) {
         double mid = a + i * h + half_h;
         double panel_area = eval_panel_1d_mid(func, mid, half_h, rule);
         double y = panel_area - remainder;
