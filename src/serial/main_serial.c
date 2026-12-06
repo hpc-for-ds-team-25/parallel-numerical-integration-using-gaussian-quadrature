@@ -6,6 +6,7 @@
 #include "common/gauss_rule.h"
 #include "common/integrands.h"
 #include "common/integration_config.h"
+#include "common/quad_kernels.h"
 #include "common/timer.h"
 
 double integrate_1d_composite(
@@ -99,21 +100,14 @@ double integrate_1d_composite(
     long long num_panels,
     const GaussRule* rule
 ) {
-    double h = (b-a)/(double)num_panels;    // width of a panel
-    double half_h = 0.5 * h;                // half width of the panel
-    double total = 0.0;                     // the final result
-    double remainder = 0.0;                 // kahan remainder
+    double h = (b - a) / (double)num_panels;
+    double half_h = 0.5 * h;
+    double total = 0.0;
+    double remainder = 0.0;
 
     for (long long i = 0; i < num_panels; ++i) {
-        double left = a + i * h;
-        double mid = left + half_h;
-        double panel_sum = 0.0;
-        for (int k = 0; k < rule->order; ++k) {
-            double x = mid + half_h * rule->nodes[k];
-            panel_sum += rule->weights[k] * func(x);
-        }
-
-        double panel_area = half_h * panel_sum;
+        double mid = a + i * h + half_h;
+        double panel_area = eval_panel_1d_mid(func, mid, half_h, rule);
         double y = panel_area - remainder;
         double t = total + y;
         remainder = (t - total) - y;
@@ -142,22 +136,7 @@ double integrate_3d_composite(
             double my = a + ky * h + half_h;
             for (long long kz = 0; kz < num_panels; ++kz) {
                 double mz = a + kz * h + half_h;
-                double cell_sum = 0.0;
-
-                for (int ix = 0; ix < rule->order; ++ix) {
-                    double x = mx + half_h * rule->nodes[ix];
-                    double wx = rule->weights[ix];
-                    for (int iy = 0; iy < rule->order; ++iy) {
-                        double y = my + half_h * rule->nodes[iy];
-                        double wxy = wx * rule->weights[iy];
-                        for (int iz = 0; iz < rule->order; ++iz) {
-                            double z = mz + half_h * rule->nodes[iz];
-                            cell_sum += wxy * rule->weights[iz] * func(x, y, z);
-                        }
-                    }
-                }
-
-                double cell_vol = cell_scale * cell_sum;
+                double cell_vol = eval_cell_3d(func, mx, my, mz, half_h, cell_scale, rule);
                 double cy = cell_vol - remainder;
                 double ct = total + cy;
                 remainder = (ct - total) - cy;
@@ -175,17 +154,6 @@ typedef struct {
     double coarse_val;
     int depth;
 } AdaptiveTask;
-
-static double eval_panel_1d(Integrand1DFn func, double l, double r, const GaussRule* rule) {
-    double mid = 0.5 * (l + r);
-    double half_h = 0.5 * (r - l);
-    double sum = 0.0;
-    for (int i = 0; i < rule->order; ++i) {
-        double x = mid + half_h * rule->nodes[i];
-        sum += rule->weights[i] * func(x);
-    }
-    return half_h * sum;
-}
 
 double integrate_1d_adaptive(
     Integrand1DFn func,
