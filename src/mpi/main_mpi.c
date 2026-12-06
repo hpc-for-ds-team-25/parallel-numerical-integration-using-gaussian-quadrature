@@ -35,6 +35,15 @@ double integrate_1d_adaptive(
     const GaussRule* rule
 );
 
+void compute_static_range(
+    long long total_items,
+    int rank,
+    int comm_size,
+    ParallelStrategy strategy,
+    long long *start,
+    long long *end,
+    long long *step
+);
 
 int main (int argc, char** argv) {
     MPI_Init(&argc, &argv);
@@ -67,24 +76,12 @@ double integrate_1d_composite(
     const GaussRule* rule,
     const ParallelStrategy strategy
 ) {
-    int start = 0;
-    int end = 0;
-    int step = 0;
+    long long start, end, step;
     double global_total = 0.0;
 
-    if (strategy == STRATEGY_BLOCK) {
-        int base = num_panels / comm_size;
-        int rem = num_panels % comm_size;
-        int local_n = base + (rank < rem ? 1 : 0);
-
-        step = 1;
-        start = rank * base + (rank < rem ? rank : rem);
-        end = start + local_n;
-    } else {
-        start = rank;
-        end = num_panels;
-        step = comm_size;
-    }
+   compute_static_range(
+       num_panels, rank, comm_size, strategy, &start, &end, &step
+   );
 
     double h = (b - a) / (double)num_panels;
     double half_h = 0.5 * h;
@@ -101,4 +98,30 @@ double integrate_1d_composite(
 
     MPI_Reduce(&local_total, &global_total, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
     return global_total;
+}
+
+
+void compute_static_range(
+    long long total_items,
+    int rank,
+    int comm_size,
+    ParallelStrategy strategy,
+    long long *start,
+    long long *end,
+    long long *step
+) {
+    if (strategy == STRATEGY_BLOCK) {
+        int base = total_items / comm_size;
+        int rem = total_items% comm_size;
+        int local_n = base + (rank < rem ? 1 : 0);
+
+        *step = 1;
+        *start = rank * base + (rank < rem ? rank : rem);
+        *end = *start + local_n;
+        return;
+    }
+
+    *step = comm_size;
+    *start = rank;
+    *end = total_items;
 }
