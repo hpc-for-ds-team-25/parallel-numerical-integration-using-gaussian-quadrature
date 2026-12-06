@@ -2,7 +2,10 @@
 #include "common/gauss_rule.h"
 #include "common/integration_config.h"
 #include "common/quad_kernels.h"
+#include "common/timer.h"
+#include <math.h>
 #include <mpi.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 
@@ -62,6 +65,80 @@ int main (int argc, char** argv) {
         MPI_Finalize();
         return ret > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
     }
+
+    if (cfg.mode == MODE_ADAPTIVE || cfg.strategy == STRATEGY_MASTER_WORKER) {
+        fprintf(stderr, "Error: selected mode or stragegy is not supported\n");
+        return 1;
+    }
+
+    const Integrand1D* integ_1d = NULL;
+    const Integrand3D* integ_3d = NULL;
+    const char* func_name = NULL;
+    double exact_value = 0.0;
+
+    if (cfg.mode == MODE_3D) {
+        integ_3d = get_integrand_3d(cfg.function_id);
+        func_name = integ_3d->name;
+        exact_value = integ_3d->exact_value;
+    } else {
+        integ_1d = get_integrand_1d(cfg.function_id);
+        func_name = integ_1d->name;
+        exact_value = integ_1d->exact_value;
+    }
+
+    if (cfg.print_header) {
+        print_csv_header();
+    }
+
+    for (int run = 1; run <= cfg.repeats; ++run) {
+            GaussRule rule;
+            double t_eval_global = 0.0;
+
+            MPI_Barrier(MPI_COMM_WORLD);
+            double t0 = wall_time();
+            gauss_rule_init(&rule, cfg.order);
+            double t1 = wall_time();
+
+
+            MPI_Barrier(MPI_COMM_WORLD);
+            double t2 = wall_time();
+            double result = 0.0;
+            if (cfg.mode == MODE_1D) {
+                result = integrate_1d_composite(
+                    rank, comm_size, integ_1d->integrand_fn, cfg.a, cfg.b, cfg.subintervals_count, &rule, cfg.strategy
+                );
+            } else if (cfg.mode == MODE_3D) {
+                result = integrate_3d_composite(
+                    rank, comm_size, integ_3d->integrand_fn, cfg.a, cfg.b, cfg.subintervals_count, &rule, cfg.strategy
+                );
+            }
+            /*
+            else {
+                result = integrate_1d_adaptive(
+                    integ_1d->integrand_fn, cfg.a, cfg.b, cfg.subintervals_count,
+                    cfg.tol, cfg.max_depth, &rule
+                );
+            }
+            */
+
+            double t3 = wall_time();
+            double t_eval_local = t3 - t2;
+
+            MPI_Reduce(
+                &t_eval_local,
+                &t_eval_global,
+                1,
+                MPI_DOUBLE,
+                MPI_MAX,
+                0,
+                MPI_COMM_WORLD
+            );
+
+            double abs_error = fabs(result - exact_value);
+            print_csv_row("pure_mpi", &cfg, func_name, 1, 1, run, t1 - t0, t2 - t1, result, abs_error);
+
+            gauss_rule_free(&rule);
+        }
 
 
 
