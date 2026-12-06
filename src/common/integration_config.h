@@ -26,6 +26,7 @@ typedef struct {
     int repeats;
     double tol;
     int max_depth;
+    int budget;
     int print_header;
 } IntegrationConfig;
 

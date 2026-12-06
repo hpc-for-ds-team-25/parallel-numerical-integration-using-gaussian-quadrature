@@ -20,6 +20,7 @@ static void print_usage(const char* prog) {
         "  --b <val>                 Override interval end b\n"
         "  --tol <eps>               Adaptive tolerance (default: 1e-12)\n"
         "  --max-depth <d>           Adaptive max split depth (default: 30)\n"
+        "  --budget <B>              Adaptive worker local step budget (default: 64)\n"
         "  --no-header               Omit CSV header line\n"
         "  -h, --help                Show this help message\n",
         prog
@@ -88,6 +89,7 @@ int parse_cli(int argc, char** argv, IntegrationConfig* cfg) {
     cfg->repeats = 1;
     cfg->tol = 1e-12;
     cfg->max_depth = 30;
+    cfg->budget = 64;
     cfg->print_header = 1;
 
     int has_func = 0;
@@ -172,6 +174,11 @@ int parse_cli(int argc, char** argv, IntegrationConfig* cfg) {
                 fprintf(stderr, "Error: invalid --max-depth value\n");
                 return -1;
             }
+        } else if (strcmp(arg, "--budget") == 0 && i + 1 < argc) {
+            if (parse_int(argv[++i], &cfg->budget) != 0) {
+                fprintf(stderr, "Error: invalid --budget value\n");
+                return -1;
+            }
         } else {
             fprintf(stderr, "Error: unknown or incomplete option '%s'\n", arg);
             print_usage(argv[0]);
@@ -212,7 +219,7 @@ int parse_cli(int argc, char** argv, IntegrationConfig* cfg) {
     }
 
     if (cfg->order < 1 || cfg->subintervals_count < 1 || cfg->repeats < 1 ||
-        cfg->a >= cfg->b || cfg->tol <= 0.0 || cfg->max_depth < 1) {
+        cfg->a >= cfg->b || cfg->tol <= 0.0 || cfg->max_depth < 1 || cfg->budget < 1) {
         fprintf(stderr, "Error: invalid parameter range\n");
         return -1;
     }
