@@ -131,9 +131,14 @@ double integrate_3d_composite(
     double remainder = 0.0;
 
     for (long long idx = start; idx < end; idx += step) {
-        double mx = idx / (num_panels * num_panels);
-        double my = (idx / num_panels) % num_panels;
-        double mz = idx % num_panels;
+        long long kx = idx / (num_panels * num_panels);
+        long long ky = (idx / num_panels) % num_panels;
+        long long kz = idx % num_panels;
+
+        double mx = a + kx * h + half_h;
+        double my = a + ky * h + half_h;
+        double mz = a + kz * h + half_h;
+
         double cell_vol = eval_cell_3d(func, mx, my, mz, half_h, cell_scale, rule);
         double cy = cell_vol - remainder;
         double ct = local_total + cy;
@@ -155,9 +160,9 @@ void compute_static_range(
     long long *step
 ) {
     if (strategy == STRATEGY_BLOCK) {
-        int base = total_items / comm_size;
-        int rem = total_items% comm_size;
-        int local_n = base + (rank < rem ? 1 : 0);
+        long long base = total_items / comm_size;
+        long long rem = total_items% comm_size;
+        long long local_n = base + (rank < rem ? 1 : 0);
 
         *step = 1;
         *start = rank * base + (rank < rem ? rank : rem);
