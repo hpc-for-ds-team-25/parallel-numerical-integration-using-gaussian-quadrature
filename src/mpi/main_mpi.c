@@ -2,7 +2,6 @@
 #include "common/gauss_rule.h"
 #include "common/integration_config.h"
 #include "common/quad_kernels.h"
-#include "common/timer.h"
 #include <math.h>
 #include <mpi.h>
 #include <stdio.h>
@@ -93,15 +92,16 @@ int main (int argc, char** argv) {
     for (int run = 1; run <= cfg.repeats; ++run) {
             GaussRule rule;
             double t_eval_global = 0.0;
+            double t_nodes_global = 0.0;
 
             MPI_Barrier(MPI_COMM_WORLD);
-            double t0 = wall_time();
+            double t0 = MPI_Wtime();
             gauss_rule_init(&rule, cfg.order);
-            double t1 = wall_time();
+            double t1 = MPI_Wtime();
 
 
             MPI_Barrier(MPI_COMM_WORLD);
-            double t2 = wall_time();
+            double t2 = MPI_Wtime();
             double result = 0.0;
             if (cfg.mode == MODE_1D) {
                 result = integrate_1d_composite(
@@ -121,8 +121,19 @@ int main (int argc, char** argv) {
             }
             */
 
-            double t3 = wall_time();
+            double t3 = MPI_Wtime();
+            double t_nodes_local = t1 - t0;
             double t_eval_local = t3 - t2;
+
+            MPI_Reduce(
+                &t_nodes_local,
+                &t_nodes_global,
+                1,
+                MPI_DOUBLE,
+                MPI_MAX,
+                0,
+                MPI_COMM_WORLD
+            );
 
             MPI_Reduce(
                 &t_eval_local,
@@ -135,7 +146,8 @@ int main (int argc, char** argv) {
             );
 
             double abs_error = fabs(result - exact_value);
-            print_csv_row("pure_mpi", &cfg, func_name, 1, 1, run, t1 - t0, t2 - t1, result, abs_error);
+            const char* impl_name = cfg.strategy == STRATEGY_BLOCK ? "mpi_block":"mpi_cyclic";
+            print_csv_row(impl_name, &cfg, func_name, comm_size, 1, run, t_nodes_global, t_eval_global, result, abs_error);
 
             gauss_rule_free(&rule);
         }
