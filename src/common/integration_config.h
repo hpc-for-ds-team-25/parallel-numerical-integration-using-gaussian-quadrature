@@ -9,8 +9,15 @@ typedef enum {
     MODE_ADAPTIVE
 } IntegrationMode;
 
+typedef enum {
+    STRATEGY_BLOCK = 0,
+    STRATEGY_CYCLIC,
+    STRATEGY_MASTER_WORKER
+} ParallelStrategy;
+
 typedef struct {
     IntegrationMode mode;
+    ParallelStrategy strategy;
     FunctionId function_id;
     double a;
     double b;

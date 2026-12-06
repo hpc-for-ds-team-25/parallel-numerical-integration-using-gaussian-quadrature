@@ -11,6 +11,7 @@ static void print_usage(const char* prog) {
         "Usage: %s [options]\n"
         "Options:\n"
         "  --mode <1d|3d|adaptive>   Integration mode (default: 1d)\n"
+        "  --strategy <name>         Parallel strategy: block, cyclic, mw (default: block)\n"
         "  --func <name>             Integrand: poly, smooth_1d, osc_1d, peak_1d, heavy_3d\n"
         "  --order <n>               Gauss-Legendre points per panel (default: 8)\n"
         "  --panels <M>              Panels (1D/adaptive initial) or panels/axis (3D)\n"
@@ -67,8 +68,18 @@ const char* integration_mode_name(IntegrationMode mode) {
     }
 }
 
+const char* parallel_strategy_name(ParallelStrategy strategy) {
+    switch (strategy) {
+        case STRATEGY_BLOCK:         return "block";
+        case STRATEGY_CYCLIC:        return "cyclic";
+        case STRATEGY_MASTER_WORKER: return "mw";
+        default:                     return "unknown";
+    }
+}
+
 int parse_cli(int argc, char** argv, IntegrationConfig* cfg) {
     cfg->mode = MODE_1D;
+    cfg->strategy = STRATEGY_BLOCK;
     cfg->function_id = FUNC_POLY;
     cfg->a = 0.0;
     cfg->b = 0.0;
@@ -102,6 +113,18 @@ int parse_cli(int argc, char** argv, IntegrationConfig* cfg) {
                 cfg->mode = MODE_ADAPTIVE;
             } else {
                 fprintf(stderr, "Error: unknown mode '%s'\n", val);
+                return -1;
+            }
+        } else if (strcmp(arg, "--strategy") == 0 && i + 1 < argc) {
+            const char* val = argv[++i];
+            if (strcmp(val, "block") == 0) {
+                cfg->strategy = STRATEGY_BLOCK;
+            } else if (strcmp(val, "cyclic") == 0) {
+                cfg->strategy = STRATEGY_CYCLIC;
+            } else if (strcmp(val, "mw") == 0) {
+                cfg->strategy = STRATEGY_MASTER_WORKER;
+            } else {
+                fprintf(stderr, "Error: unknown strategy '%s'\n", val);
                 return -1;
             }
         } else if (strcmp(arg, "--func") == 0 && i + 1 < argc) {

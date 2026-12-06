@@ -5,6 +5,7 @@
 
 int parse_cli(int argc, char** argv, IntegrationConfig* cfg);
 const char* integration_mode_name(IntegrationMode mode);
+const char* parallel_strategy_name(ParallelStrategy strategy);
 void print_csv_header(void);
 void print_csv_row(
     const char* impl,
