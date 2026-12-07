@@ -1,6 +1,7 @@
 #include "common/cli.h"
 #include "common/gauss_rule.h"
 #include "common/integration_config.h"
+#include "common/partition.h"
 #include "common/quad_kernels.h"
 #include <limits.h>
 #include <math.h>
@@ -42,16 +43,6 @@ double integrate_1d_adaptive(
     int budget,
     const GaussRule* rule,
     ParallelStrategy strategy
-);
-
-static void compute_static_range(
-    long long total_items,
-    int rank,
-    int comm_size,
-    ParallelStrategy strategy,
-    long long* start,
-    long long* end,
-    long long* step
 );
 
 int main(int argc, char** argv) {
@@ -252,31 +243,6 @@ double integrate_3d_composite(
 
     MPI_Reduce(&local_total, &global_total, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
     return global_total;
-}
-
-static void compute_static_range(
-    long long total_items,
-    int rank,
-    int comm_size,
-    ParallelStrategy strategy,
-    long long* start,
-    long long* end,
-    long long* step
-) {
-    if (strategy == STRATEGY_BLOCK) {
-        long long base = total_items / comm_size;
-        long long rem = total_items % comm_size;
-        long long local_n = base + (rank < rem ? 1 : 0);
-
-        *step = 1;
-        *start = rank * base + (rank < rem ? rank : rem);
-        *end = *start + local_n;
-        return;
-    }
-
-    *step = comm_size;
-    *start = rank;
-    *end = total_items;
 }
 
 typedef struct {
