@@ -65,6 +65,14 @@ int main(int argc, char** argv) {
     }
     MPI_Bcast(&cfg, (int)sizeof(cfg), MPI_BYTE, 0, MPI_COMM_WORLD);
 
+    if (cfg.strategy == STRATEGY_FINE) {
+        if (rank == 0) {
+            fprintf(stderr, "Error: --strategy fine is not supported in Pure MPI\n");
+        }
+        MPI_Finalize();
+        return EXIT_FAILURE;
+    }
+
     if (cfg.strategy == STRATEGY_MASTER_WORKER && cfg.mode != MODE_ADAPTIVE) {
         if (rank == 0) {
             fprintf(stderr, "Error: --strategy mw is only supported with --mode adaptive\n");

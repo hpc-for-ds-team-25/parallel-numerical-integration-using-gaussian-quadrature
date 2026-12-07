@@ -12,7 +12,8 @@ typedef enum {
 typedef enum {
     STRATEGY_BLOCK = 0,
     STRATEGY_CYCLIC,
-    STRATEGY_MASTER_WORKER
+    STRATEGY_MASTER_WORKER,
+    STRATEGY_FINE
 } ParallelStrategy;
 
 typedef struct {

@@ -11,7 +11,7 @@ static void print_usage(const char* prog) {
         "Usage: %s [options]\n"
         "Options:\n"
         "  --mode <1d|3d|adaptive>   Integration mode (default: 1d)\n"
-        "  --strategy <name>         Parallel strategy: block, cyclic, mw (default: block)\n"
+        "  --strategy <name>         Parallel strategy: block, cyclic, mw, fine (default: block)\n"
         "  --func <name>             Integrand: poly, smooth_1d, osc_1d, peak_1d, heavy_3d\n"
         "  --order <n>               Gauss-Legendre points per panel (default: 8)\n"
         "  --panels <M>              Panels (1D/adaptive initial) or panels/axis (3D)\n"
@@ -74,6 +74,7 @@ const char* parallel_strategy_name(ParallelStrategy strategy) {
         case STRATEGY_BLOCK:         return "block";
         case STRATEGY_CYCLIC:        return "cyclic";
         case STRATEGY_MASTER_WORKER: return "mw";
+        case STRATEGY_FINE:          return "fine";
         default:                     return "unknown";
     }
 }
@@ -125,6 +126,8 @@ int parse_cli(int argc, char** argv, IntegrationConfig* cfg) {
                 cfg->strategy = STRATEGY_CYCLIC;
             } else if (strcmp(val, "mw") == 0) {
                 cfg->strategy = STRATEGY_MASTER_WORKER;
+            } else if (strcmp(val, "fine") == 0) {
+                cfg->strategy = STRATEGY_FINE;
             } else {
                 fprintf(stderr, "Error: unknown strategy '%s'\n", val);
                 return -1;
