@@ -158,3 +158,36 @@ reduction(+:global_total)
 
     return global_total;
 }
+
+double integrate_3d_composite_fine(
+    Integrand3DFn func,
+    double a,
+    double b,
+    long long num_panels,
+    const GaussRule* rule
+) {
+    double global_total = 0.0;
+
+    long long m2 = num_panels * num_panels;
+    long long total_cells = m2 * num_panels;
+
+    double h = (b - a) / (double)num_panels;
+    double half_h = 0.5 * h;
+    double cell_scale = half_h * half_h * half_h;
+
+#pragma omp parallel for default(none) shared(total_cells, m2, a, h, half_h, func, cell_scale, rule, num_panels) \
+reduction(+:global_total)
+    for (long long idx = 0; idx < total_cells; ++idx) {
+        long long kx = idx / m2;
+        long long ky = (idx / num_panels) % num_panels;
+        long long kz = idx % num_panels;
+
+        double mx = a + kx * h + half_h;
+        double my = a + ky * h + half_h;
+        double mz = a + kz * h + half_h;
+
+        global_total = eval_cell_3d(func, mx, my, mz, half_h, cell_scale, rule);
+    }
+
+    return global_total;
+}
