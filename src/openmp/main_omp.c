@@ -20,8 +20,7 @@ double integrate_1d_composite_fine(
     double a,
     double b,
     long long num_panels,
-    const GaussRule* rule,
-    ParallelStrategy strategy
+    const GaussRule* rule
 );
 
 double integrate_3d_composite(
@@ -77,4 +76,25 @@ double integrate_1d_composite_coarse(
     }
 
     return global_total;
+}
+
+double integrate_1d_composite_fine(
+    Integrand1DFn func,
+    double a,
+    double b,
+    long long num_panels,
+    const GaussRule* rule
+) {
+    double h = (b - a) / (double)num_panels;
+    double half_h = 0.5 * h;
+    double total = 0.0;
+    double local_total = 0.0;
+
+#pragma omp parallel for default(none) shared(func, rule, a, h, half_h, num_panels) reduction(+:total) schedule(runtime)
+    for (long long i = 0; i < num_panels; ++i) {
+        double mid = a + i * h + half_h;
+        total += eval_panel_1d_mid(func, mid, half_h, rule);
+    }
+
+    return total;
 }
