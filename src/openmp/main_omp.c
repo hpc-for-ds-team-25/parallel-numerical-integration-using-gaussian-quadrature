@@ -176,7 +176,7 @@ double integrate_3d_composite_fine(
     double cell_scale = half_h * half_h * half_h;
 
 #pragma omp parallel for default(none) shared(total_cells, m2, a, h, half_h, func, cell_scale, rule, num_panels) \
-reduction(+:global_total)
+reduction(+:global_total) schedule(runtime)
     for (long long idx = 0; idx < total_cells; ++idx) {
         long long kx = idx / m2;
         long long ky = (idx / num_panels) % num_panels;
@@ -186,7 +186,7 @@ reduction(+:global_total)
         double my = a + ky * h + half_h;
         double mz = a + kz * h + half_h;
 
-        global_total = eval_cell_3d(func, mx, my, mz, half_h, cell_scale, rule);
+        global_total += eval_cell_3d(func, mx, my, mz, half_h, cell_scale, rule);
     }
 
     return global_total;
