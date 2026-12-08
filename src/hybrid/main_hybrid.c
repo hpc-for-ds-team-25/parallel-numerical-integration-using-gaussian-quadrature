@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
 
 
     MPI_Finalize();
-    return 1;
+    return 0;
 }
 
 double integrate_1d_composite_coarse(
@@ -68,23 +68,25 @@ double integrate_1d_composite_coarse(
     compute_static_range(
         num_panels, rank, comm_size, strategy, &start, &end, &step
     );
+    long long r_count = (start < end) ? ((end - 1 - start) / step + 1) : 0;
+    double h = (b - a) / (double)num_panels;
+    double half_h = 0.5 * h;
 
-    #pragma omp parallel default(none) shared(num_panels, a, b, func, rule, start, end, strategy) reduction(+:rank_total)
+    #pragma omp parallel default(none) shared(a, h, half_h, func, rule, start, step, r_count, strategy) reduction(+:rank_total)
     {
         long long t_start, t_end, t_step;
         int t_id = omp_get_thread_num();
         int t_count = omp_get_num_threads();
 
         compute_static_range(
-            end - start, t_id, t_count, strategy, &t_start, &t_end, &t_step
+            r_count, t_id, t_count, strategy, &t_start, &t_end, &t_step
         );
 
-        double h = (b - a) / (double)num_panels;
-        double half_h = 0.5 * h;
         double local_total = 0.0;
         double remainder = 0.0;
         for (long long i = t_start; i < t_end; i += t_step) {
-            double mid = a + i * h + half_h;
+            long long global_idx = start + i * step;
+            double mid = a + global_idx * h + half_h;
             double panel_area = eval_panel_1d_mid(func, mid, half_h, rule);
             double y = panel_area - remainder;
             double t = local_total + y;
