@@ -47,7 +47,10 @@ double integrate_1d_composite_coarse(
     ParallelStrategy strategy
 ) {
     double global_total = 0.0;
-#pragma omp parallel
+    double h = (b - a) / (double)num_panels;
+    double half_h = 0.5 * h;
+
+#pragma omp parallel default(none) shared(func, a, h, half_h, num_panels, rule, strategy) reduction(+:global_total)
     {
         int thread_id = omp_get_thread_num();
         int thread_count = omp_get_num_threads();
@@ -58,8 +61,7 @@ double integrate_1d_composite_coarse(
             num_panels, thread_id, thread_count, strategy, &start, &end, &step
         );
 
-        double h = (b - a) / (double)num_panels;
-        double half_h = 0.5 * h;
+
         double local_total = 0.0;
         double remainder = 0.0;
         for (long long i = start; i < end; i += step) {
