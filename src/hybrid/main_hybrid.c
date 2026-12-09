@@ -226,5 +226,36 @@ double integrate_3d_composite_fine(
     long long num_panels,
     const GaussRule* rule
 ) {
+    long long start, end, step;
+    long long m2 = num_panels * num_panels;
+    long long total_cells = m2 * num_panels;
 
+    compute_static_range(
+        total_cells, rank, comm_size, STRATEGY_BLOCK, &start, &end, &step
+    );
+
+    double rank_total = 0.0;
+    double global_total = 0.0;
+    double h = (b - a) / (double)num_panels;
+    double half_h = 0.5 * h;
+    double cell_scale = half_h * half_h * half_h;
+    long long r_count = (start < end) ? ((end - 1 - start) / step + 1) : 0;
+
+    #pragma omp parallel for default(none) shared(r_count, start, step, m2, num_panels, a, h, half_h, cell_scale, func, rule) \
+    reduction(+:rank_total) schedule(runtime)
+    for (long long idx = 0; idx < r_count; ++idx) {
+        long long global_idx = start + idx * step;
+        long long kx = global_idx / m2;
+        long long ky = (global_idx / num_panels) % num_panels;
+        long long kz = global_idx % num_panels;
+
+        double mx = a + kx * h + half_h;
+        double my = a + ky * h + half_h;
+        double mz = a + kz * h + half_h;
+
+        rank_total += eval_cell_3d(func, mx, my, mz, half_h, cell_scale, rule);
+    }
+
+    MPI_Reduce(&rank_total, &global_total, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+    return global_total;
 }
