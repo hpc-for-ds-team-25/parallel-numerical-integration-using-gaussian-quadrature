@@ -179,7 +179,7 @@ double integrate_3d_composite_coarse(
     long long r_count = (start < end) ? ((end - 1 - start) / step + 1) : 0;
 
     #pragma omp parallel default(none) \
-        shared(total_cells, strategy, h, half_h, num_panels, a, func, rule, m2, cell_scale, r_count, start, step) \
+        shared(strategy, h, half_h, num_panels, a, func, rule, m2, cell_scale, r_count, start, step) \
         reduction(+:rank_total)
     {
         long long t_start, t_end, t_step;
