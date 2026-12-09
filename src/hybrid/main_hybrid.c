@@ -18,6 +18,16 @@ double integrate_1d_composite_coarse(
     ParallelStrategy strategy
 );
 
+double integrate_1d_composite_fine(
+    int rank,
+    int comm_size,
+    Integrand1DFn func,
+    double a,
+    double b,
+    long long num_panels,
+    const GaussRule* rule
+);
+
 double integrate_3d_composite(
     int rank,
     int comm_size,
@@ -95,6 +105,37 @@ double integrate_1d_composite_coarse(
         }
 
         rank_total += local_total;
+    }
+
+    MPI_Reduce(&rank_total, &global_total, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+    return global_total;
+}
+
+double integrate_1d_composite_fine(
+    int rank,
+    int comm_size,
+    Integrand1DFn func,
+    double a,
+    double b,
+    long long num_panels,
+    const GaussRule* rule
+) {
+    long long start, end, step;
+    double rank_total = 0.0;
+    double global_total = 0.0;
+
+    compute_static_range(
+        num_panels, rank, comm_size, STRATEGY_BLOCK, &start, &end, &step
+    );
+    long long r_count = (start < end) ? ((end - 1 - start) / step + 1) : 0;
+    double h = (b - a) / (double)num_panels;
+    double half_h = 0.5 * h;
+
+    #pragma omp parallel for default(none) shared(r_count, start, step, h, half_h, func, rule, a) reduction(+:rank_total)
+    for (long long i = 0; i < r_count; ++i) {
+        long long global_idx = start + i * step;
+        double mid = a + global_idx * h + half_h;
+        rank_total += eval_panel_1d_mid(func, mid, half_h, rule);
     }
 
     MPI_Reduce(&rank_total, &global_total, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
