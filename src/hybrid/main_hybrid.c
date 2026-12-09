@@ -131,7 +131,8 @@ double integrate_1d_composite_fine(
     double h = (b - a) / (double)num_panels;
     double half_h = 0.5 * h;
 
-    #pragma omp parallel for default(none) shared(r_count, start, step, h, half_h, func, rule, a) reduction(+:rank_total)
+    #pragma omp parallel for default(none) shared(r_count, start, step, h, half_h, func, rule, a) \
+    reduction(+:rank_total) schedule(runtime)
     for (long long i = 0; i < r_count; ++i) {
         long long global_idx = start + i * step;
         double mid = a + global_idx * h + half_h;
