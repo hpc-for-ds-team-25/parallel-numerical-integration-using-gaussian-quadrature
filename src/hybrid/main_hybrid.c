@@ -28,7 +28,7 @@ double integrate_1d_composite_fine(
     const GaussRule* rule
 );
 
-double integrate_3d_composite(
+double integrate_3d_composite_coarse(
     int rank,
     int comm_size,
     Integrand3DFn func,
@@ -37,6 +37,16 @@ double integrate_3d_composite(
     long long num_panels,
     const GaussRule* rule,
     ParallelStrategy strategy
+);
+
+double integrate_3d_composite_fine(
+    int rank,
+    int comm_size,
+    Integrand3DFn func,
+    double a,
+    double b,
+    long long num_panels,
+    const GaussRule* rule
 );
 
 int main(int argc, char** argv) {
@@ -141,4 +151,80 @@ double integrate_1d_composite_fine(
 
     MPI_Reduce(&rank_total, &global_total, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
     return global_total;
+}
+
+double integrate_3d_composite_coarse(
+    int rank,
+    int comm_size,
+    Integrand3DFn func,
+    double a,
+    double b,
+    long long num_panels,
+    const GaussRule* rule,
+    ParallelStrategy strategy
+) {
+    long long start, end, step;
+    long long m2 = num_panels * num_panels;
+    long long total_cells = m2 * num_panels;
+
+    compute_static_range(
+        total_cells, rank, comm_size, strategy, &start, &end, &step
+    );
+
+    double rank_total = 0.0;
+    double global_total = 0.0;
+    double h = (b - a) / (double)num_panels;
+    double half_h = 0.5 * h;
+    double cell_scale = half_h * half_h * half_h;
+    long long r_count = (start < end) ? ((end - 1 - start) / step + 1) : 0;
+
+    #pragma omp parallel default(none) \
+        shared(total_cells, strategy, h, half_h, num_panels, a, func, rule, m2, cell_scale, r_count, start, step) \
+        reduction(+:rank_total)
+    {
+        long long t_start, t_end, t_step;
+        int thread_id = omp_get_thread_num();
+        int thread_count = omp_get_num_threads();
+
+        compute_static_range(
+            r_count, thread_id, thread_count, strategy, &t_start, &t_end, &t_step
+        );
+
+        double local_total = 0.0;
+        double remainder = 0.0;
+
+        for (long long idx = t_start; idx < t_end; idx += t_step) {
+            long long global_idx = start + idx * step;
+            long long kx = global_idx / m2;
+            long long ky = (global_idx / num_panels) % num_panels;
+            long long kz = global_idx % num_panels;
+
+            double mx = a + kx * h + half_h;
+            double my = a + ky * h + half_h;
+            double mz = a + kz * h + half_h;
+
+            double cell_vol = eval_cell_3d(func, mx, my, mz, half_h, cell_scale, rule);
+            double cy = cell_vol - remainder;
+            double ct = local_total + cy;
+            remainder = (ct - local_total) - cy;
+            local_total = ct;
+        }
+
+        rank_total += local_total;
+    }
+
+    MPI_Reduce(&rank_total, &global_total, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+    return global_total;
+}
+
+double integrate_3d_composite_fine(
+    int rank,
+    int comm_size,
+    Integrand3DFn func,
+    double a,
+    double b,
+    long long num_panels,
+    const GaussRule* rule
+) {
+
 }
