@@ -12,7 +12,7 @@ static void print_usage(const char* prog) {
         "Options:\n"
         "  --mode <1d|3d|adaptive>   Integration mode (default: 1d)\n"
         "  --strategy <name>         Parallel strategy: block, cyclic, mw, fine (default: block)\n"
-        "  --func <name>             Integrand: poly, smooth_1d, osc_1d, peak_1d, heavy_3d\n"
+        "  --func <name>             Integrand: poly, smooth_1d, osc_1d, peak_1d, heavy_peak_1d, heavy_3d\n"
         "  --order <n>               Gauss-Legendre points per panel (default: 8)\n"
         "  --panels <M>              Panels (1D/adaptive initial) or panels/axis (3D)\n"
         "  --repeats <R>             Number of timed runs (default: 1)\n"

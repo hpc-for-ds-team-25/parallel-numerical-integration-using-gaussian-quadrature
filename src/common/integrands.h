@@ -9,6 +9,7 @@ typedef enum {
     FUNC_SMOOTH_1D,
     FUNC_OSC_1D,
     FUNC_PEAK_1D,
+    FUNC_HEAVY_PEAK_1D,
     FUNC_HEAVY_3D
 } FunctionId;
 

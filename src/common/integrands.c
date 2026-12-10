@@ -32,6 +32,31 @@ static double f_peak_1d(double x) {
     return norm * exp(-0.5 * z * z);
 }
 
+static double f_heavy_peak_1d(double x) {
+    const int num_peaks = 1000;
+    const double start = 0.05;
+    const double span = 0.15;
+    const double sigma = 1e-4;
+    const double inv_sigma = 1.0 / sigma;
+    const double norm = 1.0 / ((double)num_peaks * sigma * sqrt(2.0 * M_PI));
+    const double step = span / (double)(num_peaks - 1);
+
+    if (x < start - 10.0 * sigma || x > start + span + 10.0 * sigma) {
+        return 0.0;
+    }
+
+    double sum = 0.0;
+    for (int j = 0; j < num_peaks; ++j) {
+        double xj = start + j * step;
+        double z = (x - xj) * inv_sigma;
+        double z2 = z * z;
+        if (z2 < 100.0) {
+            sum += exp(-0.5 * z2);
+        }
+    }
+    return norm * sum;
+}
+
 static double f_heavy_3d(double x, double y, double z) {
     return (exp(-x) * sin(M_PI * x))
          * (exp(-y) * sin(M_PI * y))
@@ -39,10 +64,11 @@ static double f_heavy_3d(double x, double y, double z) {
 }
 
 static const Integrand1D table_1d[] = {
-    {FUNC_POLY,      "poly",      f_poly,      -1.0,  1.0, 8.0 / 3.0},
-    {FUNC_SMOOTH_1D, "smooth_1d", f_smooth_1d,  0.0, 10.0, 0.19229972557116717},
-    {FUNC_OSC_1D,    "osc_1d",    f_osc_1d,     0.0, 20.0, 0.018460050968047276},
-    {FUNC_PEAK_1D,   "peak_1d",   f_peak_1d,    0.0,  1.0, 1.0}
+    {FUNC_POLY,          "poly",          f_poly,          -1.0,  1.0, 8.0 / 3.0},
+    {FUNC_SMOOTH_1D,     "smooth_1d",     f_smooth_1d,      0.0, 10.0, 0.19229972557116717},
+    {FUNC_OSC_1D,        "osc_1d",        f_osc_1d,         0.0, 20.0, 0.018460050968047276},
+    {FUNC_PEAK_1D,       "peak_1d",       f_peak_1d,        0.0,  1.0, 1.0},
+    {FUNC_HEAVY_PEAK_1D, "heavy_peak_1d", f_heavy_peak_1d,  0.0,  1.0, 1.0}
 };
 
 static const Integrand3D table_3d[] = {
