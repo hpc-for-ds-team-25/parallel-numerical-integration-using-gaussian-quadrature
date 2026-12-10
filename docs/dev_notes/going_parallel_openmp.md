@@ -59,6 +59,6 @@ Two different approaches to OpenMP parallelization.
 #### Mapping and Timing
 - omp parallel regions have implicit barrier, so no explicit barrier is needed
 - timings are calculated with the function **omp_get_wtime()**
-- Regarding mapping, only one thread for physical core (on a single node), because out program heavily uses the core FPU, and does not properly execute in parallel each thread
+- Regarding mapping, we use one thread per physical core on a single node (Pure OpenMP cannot span multiple nodes): because our workload is CPU/FPU-bound, running more threads than physical cores only causes oversubscription (context switching and cache thrashing) with no extra FPU throughput.
 - **OMP_NUM_THREADS** is used to define how many threads to use for the omp regions
 - **OMP_PROC_BIND=true** e **OMP_PLACES=cores** to bind each thread to a physical core

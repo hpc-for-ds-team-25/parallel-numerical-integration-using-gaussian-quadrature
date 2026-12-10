@@ -9,12 +9,14 @@
 
 #### How do the two techniques combine?
   - For *cyclic* / *block* we have that **MPI** assigns the slice (interval) of the rank, while **OpenMP** runs a *coarse-grain parallel region* on the assigned interval, using local kahan for remainder. **MPI** *reduction* after the omp region
-  - For *Fine-grain* **MPI** distributes between ranks and each ranks runs a *omp parallel for* region
+  - For **Fine-grain**, MPI partitions the domain across ranks (`block` for 1D/3D, `cyclic` for 1D adaptive to spread localized peaks across nodes) and each rank executes an `#pragma omp parallel for schedule(runtime)` region (or `#pragma omp parallel` with a private stack per thread + `#pragma omp for schedule(runtime)` in adaptive mode).
 
 #### Mapping and Timing
   - On PBS we allocate N nodes with **mpiprocs=R_per_node** ranks per node and **OMP_NUM_THREADS=T** threads per rank
   - We must keep **R_per_node\*T=physical_cores_per_node** to avoid oversubscription
   - **OMP_PLACES=cores** and **OMP_PROC_BIND=close** to allocate each thread to a physical core
+    - Works directly if when we have one rank per node (**mpiprocs=1**)
+    - If we have more ranks on a single node (**mpiprocs>1**), we have to use disjoint MPI rank binding, otherwise every rank binds its threads to the first T threads, causing oversubscription
   - For timings we use **MPI_Barrier**+**MPI_Wtime**+**MPI_Reduce(...,MPI_MAX)** outside the OpenMP regions
 
 #### Critical trade-offs
