@@ -18,6 +18,8 @@ lscpu
 gcc --version
 mpicc --version
 
+mpiexec -n 4 -ppn 1 bash -c 'echo "$(hostname): $(lscpu | grep -m1 "Model name")"'
+
 # serial baseline on the same node
 ./bin/quad_serial --mode 3d --func heavy_3d --order 8 --panels 126 \
     --repeats 3 > results/strong_hybrid.csv
