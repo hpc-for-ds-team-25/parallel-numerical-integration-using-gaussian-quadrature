@@ -1,7 +1,7 @@
 #!/bin/bash
 #PBS -N strong_omp_pack
 #PBS -q shortCPUQ
-#PBS -l walltime=03:00:00
+#PBS -l walltime=04:00:00
 #PBS -l select=1:ncpus=64:mem=16gb
 #PBS -l place=pack:excl
 
@@ -19,36 +19,36 @@ gcc --version
 mpicc --version
 
 # serial baseline on the same node
-OMP_NUM_THREADS="$T" ./bin/quad_serial --mode 3d --func heavy_3d --order 8 --panels 126 \
+./bin/quad_serial --mode 3d --func heavy_3d --order 8 --panels 126 \
     --repeats 3 > results/strong_omp_pack.csv
 
 # 3d small
-for M in 1 2 4 8 16 32 64; do
+for T in 1 2 4 8 16 32 64; do
     OMP_NUM_THREADS="$T" ./bin/quad_omp --repeats 5 --order 8 \
     --no-header --mode 3d --func heavy_3d --panels 126 --strategy block >> results/strong_omp_pack.csv
 done
 
-for M in 1 2 4 8 16 32 64; do
+for T in 1 2 4 8 16 32 64; do
     OMP_NUM_THREADS="$T" ./bin/quad_omp --repeats 5 --order 8 \
     --no-header --mode 3d --func heavy_3d --panels 160 --strategy block >> results/strong_omp_pack.csv
 done
 
-for M in 1 2 4 8 16 32 64; do
+for T in 1 2 4 8 16 32 64; do
     OMP_NUM_THREADS="$T" ./bin/quad_omp --repeats 5 --order 8 \
     --no-header --mode 3d --func heavy_3d --panels 160 --strategy cyclic >> results/strong_omp_pack.csv
 done
 
-for M in 1 2 4 8 16 32 64; do
-    OMP_NUM_THREADS="$T"./bin/quad_omp --repeats 5 --order 8 \
+for T in 1 2 4 8 16 32 64; do
+    OMP_NUM_THREADS="$T" ./bin/quad_omp --repeats 5 --order 8 \
     --no-header --mode 3d --func heavy_3d --panels 200 --strategy block >> results/strong_omp_pack.csv
 done
 
-for M in 1 2 4 8 16 32 64; do
+for T in 1 2 4 8 16 32 64; do
     OMP_NUM_THREADS="$T" ./bin/quad_omp --repeats 5 --order 8 \
     --no-header --mode 1d --func osc_1d --panels 250000000 --strategy block >> results/strong_omp_pack.csv
 done
 
-for M in 1 2 4 8 16 32 64; do
+for T in 1 2 4 8 16 32 64; do
     OMP_NUM_THREADS="$T" OMP_SCHEDULE="static" ./bin/quad_omp --repeats 5 --order 8 \
     --no-header --mode 1d --func osc_1d --panels 250000000 --strategy fine >> results/strong_omp_pack.csv
 done
