@@ -55,3 +55,20 @@ Log operativo delle osservazioni sperimentali raccolte durante calibrazione ed e
   - In `src/hybrid/main_hybrid.c`, `integrate_1d_composite_fine` usa `STRATEGY_BLOCK` tra rank MPI + `schedule(runtime)` intra-nodo → in `--mode 1d` su `heavy_peak_1d`, il bilanciamento solo intra-nodo non risolve lo sbilanciamento tra rank.
   - `integrate_1d_adaptive_fine` usa invece `STRATEGY_CYCLIC` tra rank MPI + `schedule(runtime)` intra-nodo.
 - **Schema CSV:** `print_csv_row` non registra `OMP_SCHEDULE` né `--budget`; mantenere quindi file CSV separati per ciascuno schedule / budget (come fatto in `04_strong_omp.sh`).
+
+---
+
+## 6. Risultati Completati: `02_strong_mpi_pack`, `03_strong_mpi_scatter`, `04_strong_omp`
+- **Tutti i 6 CSV completi (`CV < 1%`, zero righe mancanti):**
+  - `results/strong_mpi_pack.csv` (178 righe), `results/strong_mpi_scatter.csv` (128 righe), `results/strong_omp_pack.csv` (213 righe), `results/omp_sched_{static,dynamic256,guided64}.csv` (15 righe ciascuno).
+- **Prova sperimentale di Kahan su cluster (`strong_omp_pack.csv`, `osc_1d`, `M = 250M`, `P = 64`):**
+  - `omp_block` (Kahan): `1.307 s`, `max_err = 3.64e-16`
+  - `omp_fine` (senza Kahan): `1.293 s`, `max_err = 4.53e-15` (**12.5× peggiore** a parità di tempo).
+- **Pure OpenMP single-node (`04`, `pack:excl`):**
+  - Scala fino a `55–57×` su 64 core (`3D Large`: `185.57 s → 3.305 s`, `E = 87.7%`; `1D osc_1d`: `74.51 s → 1.307 s`, `E = 89.1%`).
+  - **Firma Intel Turbo Boost:** efficienza `96–100%` per `T ∈ {1, 2, 4, 8}`, gradino netto tra `T = 8 → 16` (`~86%`, passaggio a frequenza Turbo all-core), poi raddoppio perfettamente lineare da `16 → 32 → 64`.
+  - **`schedule(runtime)` su `3D Medium` (`P = 64`):** `dynamic,256` (`1.644 s`) e `guided,64` (`1.640 s`) superano `static` (`1.730 s`) di ~5% assorbendo micro-oscillazioni di frequenza/jitter tra core.
+- **Pure MPI `pack:excl` (`02`) vs `scatter:excl` (`03`):**
+  - `pack:excl` (`3D Large`): `189.92 s → 4.422 s` (`S = 42.95×`, `E = 67.1%`), con gradino netto tra `P = 8 → 16` (`90.5% → 72.8%`) seguito da raddoppio quasi perfetto `16 → 32 → 64` (verificare `lscpu` nei `.o*` di `02` e `04` per confrontare il modello CPU esatto).
+  - `scatter:excl` (4 nodi × 16 core): efficienza **relativa da `P = 4` a `P = 64` del `92–96%`** (`3D Small`: `61.6×` / `96.3%`, `3D Medium`: `60.3×` / `94.2%`, `3D Large`: `60.0×` / `93.8%`, `1D`: `58.8×` / `91.8%`): con al massimo 16 core attivi per nodo, lo scaling multi-nodo evita il throttling all-core pesante e conferma overhead di rete MPI trascurabile.
+
