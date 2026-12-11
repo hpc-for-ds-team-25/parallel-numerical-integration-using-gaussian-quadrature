@@ -17,30 +17,30 @@ mpicc --version
 
 # serial baseline on the same node
 ./bin/quad_serial --mode 3d --func heavy_3d --order 8 --panels 126 \
-    --repeats 3 > results/strong_mpi_pack.csv
+    --repeats 3 > results/strong_mpi_scatter.csv
 
 # 3d small
 for M in 4 8 16 32 64; do
     mpiexec -n "$P" -ppn "$PPN" -bind-to core ./scripts/mpi_wrapper.sh ./bin/quad_mpi --repeats 5 --order 8 \
-    --no-header --mode 3d --func heavy_3d --panels 126 --strategy block >> results/strong_mpi_pack.csv
+    --no-header --mode 3d --func heavy_3d --panels 126 --strategy block >> results/strong_mpi_scatter.csv
 done
 
 for M in 4 8 16 32 64; do
     mpiexec -n "$P" -ppn "$PPN" -bind-to core ./scripts/mpi_wrapper.sh ./bin/quad_mpi --repeats 5 --order 8 \
-    --no-header --mode 3d --func heavy_3d --panels 160 --strategy block >> results/strong_mpi_pack.csv
+    --no-header --mode 3d --func heavy_3d --panels 160 --strategy block >> results/strong_mpi_scatter.csv
 done
 
 for M in 4 8 16 32 64; do
     mpiexec -n "$P" -ppn "$PPN" -bind-to core ./scripts/mpi_wrapper.sh ./bin/quad_mpi --repeats 5 --order 8 \
-    --no-header --mode 3d --func heavy_3d --panels 160 --strategy cyclic >> results/strong_mpi_pack.csv
+    --no-header --mode 3d --func heavy_3d --panels 160 --strategy cyclic >> results/strong_mpi_scatter.csv
 done
 
 for M in 4 8 16 32 64; do
     mpiexec -n "$P" -ppn "$PPN" -bind-to core ./scripts/mpi_wrapper.sh ./bin/quad_mpi --repeats 5 --order 8 \
-    --no-header --mode 3d --func heavy_3d --panels 200 --strategy block >> results/strong_mpi_pack.csv
+    --no-header --mode 3d --func heavy_3d --panels 200 --strategy block >> results/strong_mpi_scatter.csv
 done
 
 for M in 4 8 16 32 64; do
     mpiexec -n "$P" -ppn "$PPN" -bind-to core ./scripts/mpi_wrapper.sh ./bin/quad_mpi --repeats 5 --order 8 \
-    --no-header --mode 1d --func osc_1d --panels 250000000 --strategy block >> results/strong_mpi_pack.csv
+    --no-header --mode 1d --func osc_1d --panels 250000000 --strategy block >> results/strong_mpi_scatter.csv
 done
