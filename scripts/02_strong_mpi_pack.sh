@@ -1,4 +1,5 @@
 #!/bin/bash
+#PBS -N strong_mpi_pack
 #PBS -q shortCPUQ
 #PBS -l walltime=03:00:00
 #PBS -l select=1:ncpus=64:mpirocs=64:mem=16gb
