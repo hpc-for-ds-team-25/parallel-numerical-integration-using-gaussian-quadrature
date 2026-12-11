@@ -15,7 +15,7 @@ gcc --version
 mpicc --version
 
 
-echo "impl,mode,func,order,panels,ranks,threads,run_id,t_nodes_s,t_eval_s,t_total_s,result,abs_error" > results/calibrate_heavy_3d.csv
+echo "impl,mode,func,order,panels,ranks,threads,run_id,t_nodes_s,t_eval_s,t_total_s,result,abs_error" > results/calibrate_heavy_peak_3d.csv
 for M in 60 80 100 120; do
     ./bin/quad_serial --mode 3d --func heavy_3d --order 8 --panels "$M" \
     --repeats 1 --no-header >> results/calibrate_heavy_peak_3d.csv
