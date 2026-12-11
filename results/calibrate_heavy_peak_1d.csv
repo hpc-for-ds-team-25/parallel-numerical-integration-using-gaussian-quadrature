@@ -1,0 +1,5 @@
+impl,mode,func,order,panels,ranks,threads,run_id,t_nodes_s,t_eval_s,t_total_s,result,abs_error
+serial,1d,heavy_peak_1d,8,2000000,1,1,1,0.000035,2.869565,2.869600,1.000000000000001,6.661e-16
+serial,1d,heavy_peak_1d,8,10000000,1,1,1,0.000027,14.325747,14.325774,1.000000000000001,6.661e-16
+serial,adaptive,heavy_peak_1d,8,200000,1,1,1,0.000023,0.861923,0.861946,1.000000000000001,6.661e-16
+serial,adaptive,heavy_peak_1d,8,1000000,1,1,1,0.000022,4.311202,4.311224,1.000000000000001,6.661e-16
