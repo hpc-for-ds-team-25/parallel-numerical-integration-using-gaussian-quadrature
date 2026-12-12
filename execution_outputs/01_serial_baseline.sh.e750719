@@ -1,0 +1,4 @@
+Loading MPICH/3.4.2-GCC-10.3.0
+  Loading requirement: GCCcore/10.3.0 zlib/1.2.11-GCCcore-10.3.0
+    binutils/2.36.1-GCCcore-10.3.0 GCC/10.3.0 numactl/2.0.14-GCCcore-10.3.0
+    UCX/1.10.0-GCCcore-10.3.0
