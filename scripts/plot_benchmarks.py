@@ -113,6 +113,16 @@ def format_log2_xticks(ax: plt.Axes, ps: list[int]) -> None:
     ax.minorticks_off()
 
 
+def format_log_seconds_yaxis(ax: plt.Axes) -> None:
+    ax.set_yscale("log")
+    ymin, ymax = ax.get_ylim()
+    candidates = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500]
+    ticks = [t for t in candidates if ymin * 0.9 <= t <= ymax * 1.1]
+    ax.set_yticks(ticks)
+    ax.set_yticklabels([f"{t:g}" for t in ticks])
+    ax.minorticks_off()
+
+
 def plot_strong_suite(
     df: pd.DataFrame,
     impl_main: str,
@@ -162,10 +172,10 @@ def plot_strong_suite(
             ax_s.errorbar(mc["P"], mc["speedup"], yerr=mc["speedup_std"], label=lbl, color=PALETTE["cyclic"], marker="v", linestyle="--", capsize=3)
             ax_e.errorbar(mc["P"], mc["efficiency"] * 100, yerr=mc["efficiency_std"] * 100, label=lbl, color=PALETTE["cyclic"], marker="v", linestyle="--", capsize=3)
 
-    ax_t.set_yscale("log")
+    format_log_seconds_yaxis(ax_t)
     format_log2_xticks(ax_t, ps)
     ax_t.set_xlabel("Cores (P)")
-    ax_t.set_ylabel("Execution Time (s)")
+    ax_t.set_ylabel("Execution Time (s, log scale)")
     ax_t.set_title("Execution Time")
 
     p_line = np.array([min(ps), max(ps)], dtype=float)
@@ -226,10 +236,10 @@ def plot_pack_vs_scatter(df_pack: pd.DataFrame, df_scat: pd.DataFrame, out_path:
                 f"{r['efficiency_pack'] * 100:.1f}% | {r['efficiency_scat'] * 100:.1f}% |"
             )
 
-    ax_t.set_yscale("log")
+    format_log_seconds_yaxis(ax_t)
     format_log2_xticks(ax_t, ps)
     ax_t.set_xlabel("Cores (P)")
-    ax_t.set_ylabel("Execution Time (s)")
+    ax_t.set_ylabel("Execution Time (s, log scale)")
     ax_t.set_title("Wall-Clock Time (solid = pack, dashed = scatter)")
 
     h_ideal = ax_e.axhline(100.0, color=PALETTE["gray"], linestyle="--", linewidth=1.2, label="Ideal (100%)")
@@ -412,10 +422,10 @@ def plot_paradigm_comparison(
             all_ps.update(agg["P"].astype(int).tolist())
             ax.errorbar(agg["P"], agg["t_mean"], yerr=agg["t_std"], label=lbl, color=col, marker=marker, linestyle=ls, capsize=3)
 
-        ax.set_yscale("log")
+        format_log_seconds_yaxis(ax)
         format_log2_xticks(ax, sorted(all_ps))
         ax.set_xlabel("Cores (P)")
-        ax.set_ylabel("Execution Time (s)")
+        ax.set_ylabel("Execution Time (s, log scale)")
         ax.set_title(title)
         ax.legend(fontsize=8.8)
 
