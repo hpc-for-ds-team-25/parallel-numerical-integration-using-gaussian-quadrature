@@ -9,6 +9,16 @@
 % - Composite 1D rule (M panels, width h=(b-a)/M, convergence O(h^{2n})).
 % - Tensor-product 3D composite rule (M^3 cells, n^3 evaluations per cell).
 % - Adaptive 1D composite rule (error estimate |Q(l,m)+Q(m,r) - Q(l,r)| vs tolerance).
+Most integrals in data science and scientific computing do not have a closed-form antiderivative, thus
+direct computation is not possible. To resolve such integrals we have to approximate the definite integral
+$\int_a^b f(x)\,dx$ as a weighted sum of function evaluations: $\sum_{i=1}^{n} w_i f(x_i)$.
+
+\textbf{Newton-Cotes} rules, like the Trapezoidal rule, \textit{fix} the integral evaluation points at equally spaced
+positions and only optimize the weights. With $n$ points, these rules are exact only up to polynomial degree $n-1$.
+
+\textbf{Gauss-Legendre}~\cite{dow_uofa_gauss} quadrature lets both the $n$ nodes and the $n$ weights $w_i$ be chosen freely ($2n$ degrees of freedom).
+That doubles the algebraic precision, making it possible to integrate with zero error polynomials up to degree
+$2n-1$.
 
 \subsection{Sequential Algorithm, Numerical Stability, and Complexity}
 \label{subsec:sequential_algorithm}
