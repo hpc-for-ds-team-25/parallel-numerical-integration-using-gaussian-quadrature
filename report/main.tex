@@ -59,7 +59,7 @@
 \usepackage{fancyhdr}
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small\textcolor{codegray}{HPC4DS (A.Y. 2026--2027) --- Team 25}}
+\fancyhead[L]{\small\textcolor{codegray}{HPC4DS (A.Y. 2026-2027) - Team 25}}
 \fancyhead[R]{\small\textcolor{codegray}{Parallel Gaussian Quadrature}}
 \fancyfoot[C]{\thepage}
 \renewcommand{\headrulewidth}{0.4pt}
@@ -81,14 +81,14 @@
   {\normalsize\itshape M.Sc.\ in Data Science}\\[1.4cm]
 
   {\large\textbf{High Performance Computing for Data Science (HPC4DS)}}\\[0.2cm]
-  {\normalsize Academic Year 2026--2027}\\[1.6cm]
+  {\normalsize Academic Year 2026-2027}\\[1.6cm]
 
   \rule{\linewidth}{1.2pt}\\[0.55cm]
   {\huge\bfseries Parallel Numerical Integration using Gaussian Quadrature}\\[0.35cm]
   {\large\itshape Pure MPI, OpenMP, and Hybrid Strategies on a Heterogeneous HPC Cluster}\\[0.45cm]
   \rule{\linewidth}{1.2pt}\\[1.6cm]
 
-  {\large\textbf{Final Project Report --- Team 25}}\\[1.2cm]
+  {\large\textbf{Final Project Report - Team 25}}\\[1.2cm]
 
   \begin{minipage}[t]{0.48\textwidth}
     \raggedright
@@ -124,7 +124,7 @@
 \begin{abstract}
 \noindent
 Numerical integration of oscillatory, multi-dimensional, and sharply localized functions is a core computational kernel
-in scientific computing and data science. While Gauss--Legendre quadrature achieves high algebraic precision
+in scientific computing and data science. While Gauss-Legendre quadrature achieves high algebraic precision
 ($2n-1$ with $n$ nodes) and rapid $O(h^{2n})$ convergence in composite form, evaluating large 1D, 3D tensor-product,
 and adaptive domains demands substantial computational throughput.
 
@@ -134,11 +134,11 @@ Profiling the verified serial baseline shows that Phase~2 quadrature evaluation 
 motivating replicated local node/weight computation and targeted parallelization paired with Kahan compensated summation
 to preserve machine-precision accuracy ($\sim 10^{-16}$).
 
-Experiments up to $64$ cores demonstrate strong scalability up to $55$--$57\times$ ($E = 86$--$89\%$) in single-node OpenMP,
-and near-ideal multi-node relative efficiency from $P=4$ to $P=64$ in Pure MPI ($92$--$96\%$) and Hybrid MPI+OpenMP ($96.5$--$101.2\%$),
+Experiments up to $64$ cores demonstrate strong scalability up to $55$-$57\times$ ($E = 86$-$89\%$) in single-node OpenMP,
+and near-ideal multi-node relative efficiency from $P=4$ to $P=64$ in Pure MPI ($92$-$96\%$) and Hybrid MPI+OpenMP ($96.5$-$101.2\%$),
 with $4\times 16$ hybrid splits outperforming $64\times 1$ Pure MPI by up to $13\%$.
-Weak scaling reaches $1.28$ billion panels with $97$--$100\%$ relative efficiency. On highly imbalanced workloads,
-cyclic and dynamic schemes reach $47$--$50\times$ speedup versus $7$--$9\times$ for block partitioning,
+Weak scaling reaches $1.28$ billion panels with $97$-$100\%$ relative efficiency. On highly imbalanced workloads,
+cyclic and dynamic schemes reach $47$-$50\times$ speedup versus $7$-$9\times$ for block partitioning,
 while our MPI Master-Worker design with a Local Budget ($B=256$) achieves $45.57\times$ on deep-tree
 adaptive refinement, $6.1\times$ faster than static cyclic distribution.
 
@@ -164,6 +164,7 @@ real-world performance and numerical stability.
 
 % --- REFERENCES ---
 \clearpage
+\nocite{*}
 \bibliographystyle{unsrt}
 \bibliography{references}
 
