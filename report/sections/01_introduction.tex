@@ -13,7 +13,7 @@ Most integrals in data science and scientific computing do not have a closed-for
 direct computation is not possible. To resolve such integrals we have to approximate the definite integral
 $\int_a^b f(x)\,dx$ as a weighted sum of function evaluations: $\sum_{i=1}^{n} w_i f(x_i)$.
 
-\textbf{Newton-Cotes} rules, like the Trapezoidal rule, \textit{fix} the integral evaluation points at equally spaced
+\textbf{Newton-Cotes} rules, like the \textit{Trapezoidal} rule, fix the integral evaluation points at equally spaced
 positions and only optimize the weights. With $n$ points, these rules are exact only up to polynomial degree $n-1$.
 
 \textbf{Gauss-Legendre}~\cite{dow_uofa_gauss} quadrature lets both the $n$ nodes and the $n$ weights $w_i$ be chosen freely ($2n$ degrees of freedom).
