@@ -1,0 +1,47 @@
+\section{Implementation, Workloads, and Validation}
+\label{sec:implementation}
+
+\subsection{Software Architecture and Compilation Setup}
+\label{subsec:architecture}
+% TODO (~0.5 page):
+% - Modular codebase structure: src/common/ (gauss_rule, integrands, quad_kernels, partition,
+%   adaptive_panel, cli) + 4 executables (main_serial.c, main_mpi.c, main_omp.c, main_hybrid.c).
+% - Reference GitHub repository link.
+% - Compilation flags: -O3 -std=c11 -Wall -Wextra (zero warnings) and why -ffast-math is strictly
+%   avoided (associative re-ordering breaks Kahan compensated summation).
+
+\subsection{Core Implementation Highlights}
+\label{subsec:code_highlights}
+% TODO (~1 page):
+% Include 3--4 concise lstlisting C snippets (~10--15 lines each):
+% - 64-bit static_range partitioning & 3D index flattening.
+% - Coarse-grain Kahan vs fine-grain schedule(runtime) OpenMP kernel.
+% - MPI_THREAD_FUNNELED two-level Hybrid loop.
+% - Master--Worker adaptive loop with Local Budget (--budget B) and idle-worker wakeup.
+
+\subsection{Comparison of Implemented Parallel Strategies}
+\label{subsec:strategy_comparison}
+% TODO (~0.5 page):
+% - Table 3: Strategy Trade-off Matrix comparing Pure MPI (block/cyclic/mw), Pure OpenMP (coarse/fine),
+%   and Hybrid (coarse/fine) across memory footprint, communication, load balance, Kahan accuracy, and ideal use case.
+
+\subsection{Synthetic Workloads, Validation, and Convergence}
+\label{subsec:workloads_validation}
+% TODO (~0.75--1 page, Lecture 23 Slides 5--6):
+% - Analytical definitions of osc_1d, heavy_peak_1d (15.2% active / 85% early-return), and heavy_3d.
+% - Small / Medium / Large tier calibration (ensuring runtimes > 1 s even at P=64).
+% - Automated accuracy verification across all 4 binaries against exact analytical ground truths (~1e-16).
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{00a_integrand_profiles.png}
+%   \caption{Benchmark integrand profiles: uniform oscillatory 1D (\texttt{osc\_1d}), localized multi-peak 1D with 85\% early-return (\texttt{heavy\_peak\_1d}), and 2D cross-section of \texttt{heavy\_3d}.}
+%   \label{fig:integrand_profiles}
+% \end{figure}
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{00b_numerical_convergence.png}
+%   \caption{Empirical $O(h^{2n})$ convergence of composite Gauss--Legendre quadrature on \texttt{osc\_1d} and \texttt{heavy\_3d} down to double-precision machine epsilon ($\approx 2.2 \times 10^{-16}$).}
+%   \label{fig:convergence}
+% \end{figure}

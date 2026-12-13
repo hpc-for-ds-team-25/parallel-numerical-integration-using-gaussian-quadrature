@@ -1,0 +1,28 @@
+\section{Introduction and Sequential Analysis}
+\label{sec:introduction}
+
+\subsection{Problem Statement and Mathematical Formulation}
+\label{subsec:problem_statement}
+% TODO (~1 page):
+% - Scientific motivation for high-precision numerical integration.
+% - Gauss--Legendre quadrature on [-1, 1] (degree of exactness 2n-1) and affine change of variables to [a, b].
+% - Composite 1D rule (M panels, width h=(b-a)/M, convergence O(h^{2n})).
+% - Tensor-product 3D composite rule (M^3 cells, n^3 evaluations per cell).
+% - Adaptive 1D composite rule (error estimate |Q(l,m)+Q(m,r) - Q(l,r)| vs tolerance).
+
+\subsection{Sequential Algorithm, Numerical Stability, and Complexity}
+\label{subsec:sequential_algorithm}
+% TODO (~1 page):
+% - Algorithm 1 (pseudocode): Phase 1 (Newton--Raphson on Legendre polynomials P_n(x))
+%   and Phase 2 (Composite 1D / 3D / explicit-stack Adaptive 1D with Kahan compensated summation \cite{kahan1965further}).
+% - Asymptotic time and space complexity:
+%   Phase 1: O(n^2); Phase 2: O(Mn) in 1D, O(M^3 n^3) in 3D, O(S*n) in adaptive; Space: O(n) + O(depth).
+
+\subsection{Baseline Declaration and Serial Profiling}
+\label{subsec:baseline_profiling}
+% TODO (~0.75 page, MANDATORY Lecture 23 Slide 4):
+% - Explicitly declare the starting point: all C11 implementations (Serial, MPI, OpenMP, Hybrid)
+%   were written from scratch from mathematical theory without delegating the core solver to external libraries.
+% - Insert Table 1 (Serial Profiling Breakdown from results/tables/serial_profiling_table.md):
+%   Phase 1 t_nodes = 6.0--9.4 us (< 0.0001%) vs Phase 2 t_eval (> 99.9999%).
+% - Data-driven conclusion: parallelize only Phase 2 and replicate gauss_rule_init locally on each rank.

@@ -1,0 +1,145 @@
+\section{Performance and Scalability Analysis}
+\label{sec:performance}
+
+\subsection{Experimental Methodology, Cluster Hardware, and Reproducibility}
+\label{subsec:experimental_setup}
+% Sources: docs/benchmarking/benchmark_observations.md & results/tables/summary_tables.md
+% TODO (~1 page):
+% - UniTN HPC3 shortCPUQ, MPICH/3.4.2-GCC-10.3.0, scripts/mpi_wrapper.sh (UCX_TLS=tcp,self,sm).
+% - Timing methodology (MPI_Barrier + MPI_Wtime + MPI_Reduce MPI_MAX; omp_get_wtime).
+% - Statistical rigor: 5 repeats per configuration (CV < 1%, 1,108 total runs, zero errors in .e* logs).
+% - DevOps pipeline: automated PBS sweeps -> CSV -> Python plotting/tables.
+% - Table 4: Cluster Hardware Heterogeneity Map (Gold 6154, Gold 6140M, Gold 5118, E5-2650 v3).
+% - PBS Job Script snippet (Lecture 23 Slide 14, updated to MPICH/3.4.2-GCC-10.3.0 & mpiexec).
+
+\subsection{Pure MPI Strong Scalability and Placement (\texttt{pack:excl} vs \texttt{scatter:excl})}
+\label{subsec:strong_mpi}
+% TODO (~1.25 pages):
+% - Single-node pack:excl on hpc3-c07-n07 (Gold 6140M @ 2.30 GHz -> 42--43x, E = 66--68%, P=8->16 Turbo step).
+% - Multi-node scatter:excl on 4 nodes (E_rel(4->64) = 91.8--96.3%; straggler diagnosis on hpc3-c06-n01).
+% - Table 5: pack:excl vs scatter:excl side-by-side comparison.
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{01_strong_mpi_pack.png}
+%   \caption{Pure MPI single-node strong scaling (\texttt{place=pack:excl}, \texttt{hpc3-c07-n07}, Xeon Gold 6140M).}
+%   \label{fig:strong_mpi_pack}
+% \end{figure}
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{02_strong_mpi_scatter.png}
+%   \caption{Pure MPI multi-node strong scaling across 4 nodes (\texttt{place=scatter:excl}, relative speedup/efficiency from $P=4$ to $P=64$).}
+%   \label{fig:strong_mpi_scatter}
+% \end{figure}
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{04_pack_vs_scatter.png}
+%   \caption{Placement comparison (\texttt{pack:excl} vs \texttt{scatter:excl}): absolute runtime and relative scaling stability.}
+%   \label{fig:pack_vs_scatter}
+% \end{figure}
+
+\subsection{Single-Node Pure OpenMP Scaling, Scheduling, and Kahan Accuracy}
+\label{subsec:strong_omp}
+% TODO (~1 page, Lecture 23 Slide 9):
+% - Single-node pack:excl on hpc3-c07-n06 (Gold 6154 @ 3.00 GHz -> 55--57x, E = 85.6--89.1%).
+% - Forensic explanation of 88% (OpenMP, Gold 6154) vs 67% (MPI pack, Gold 6140M): same 3.70 GHz 1-core Turbo
+%   (45.5 s at P=1), different all-core Turbo headroom (3.00 GHz vs 2.30 GHz base).
+% - Scheduling comparison on 3D Medium (dynamic,256 & guided,64 ~5% faster than static).
+% - Kahan accuracy proof on osc_1d at P=64: 3.64e-16 (omp_block) vs 4.53e-15 (omp_fine, 12.5x worse at equal runtime).
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{03_strong_omp_pack.png}
+%   \caption{Pure OpenMP single-node strong scaling (\texttt{place=pack:excl}, \texttt{hpc3-c07-n06}, Xeon Gold 6154).}
+%   \label{fig:strong_omp_pack}
+% \end{figure}
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{05_omp_schedules_and_kahan.png}
+%   \caption{OpenMP \texttt{schedule(runtime)} comparison on \texttt{3D Medium} and Kahan summation accuracy on \texttt{osc\_1d}.}
+%   \label{fig:omp_sched_kahan}
+% \end{figure}
+
+\subsection{Hybrid MPI + OpenMP Scaling, Topology Splits, and Pinning}
+\label{subsec:strong_hybrid}
+% TODO (~1 page):
+% - 4xT strong scaling across 4 nodes (E_rel(4->64) = 96.5--101.2%).
+% - Split comparison R x T at P=64: 4x16 beats 64x1 by up to 13% on osc_1d (6% on 3D Medium, 3% on 3D Large).
+% - Case study: pinning collision with -ppn > 1 resolved via -bind-to core:T (0.574 s -> 0.285 s on 4x4).
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{06_strong_hybrid.png}
+%   \caption{Hybrid MPI+OpenMP strong scaling ($4 \times T$ across 4 nodes, \texttt{place=scatter:excl}).}
+%   \label{fig:strong_hybrid}
+% \end{figure}
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{07_hybrid_splits_p64.png}
+%   \caption{Hybrid topology split comparison ($R \times T$ at fixed $P=64$ across 4 nodes).}
+%   \label{fig:hybrid_splits}
+% \end{figure}
+
+\subsection{Cross-Paradigm Comparison}
+\label{subsec:paradigm_comparison}
+% TODO (~0.5 page):
+% - Direct comparison of Pure MPI, Pure OpenMP, and Hybrid MPI+OpenMP and practical selection guidelines.
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{08_paradigm_comparison.png}
+%   \caption{Cross-paradigm comparison across Pure MPI, Pure OpenMP, and Hybrid MPI+OpenMP.}
+%   \label{fig:paradigm_comparison}
+% \end{figure}
+
+\subsection{Weak Scalability}
+\label{subsec:weak_scaling}
+% TODO (~0.75 page, Lecture 23 Slide 12):
+% - osc_1d at 20M panels/core up to 1.28B panels.
+% - P=1,2 on Gold 6140M (5.70 s); P=4..64 flat at 9.81--10.09 s (99.8% match with 9.792 s serial runtime
+%   of straggler hpc3-c06-n01; E_rel(4->64) = 97--100%).
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{09_weak_scaling.png}
+%   \caption{Weak scaling of \texttt{osc\_1d} (20M panels/core up to 1.28 billion panels on 4 nodes).}
+%   \label{fig:weak_scaling}
+% \end{figure}
+
+\subsection{Load Balancing on Irregular and Adaptive Workloads}
+\label{subsec:load_balancing}
+% TODO (~1.5 pages):
+% - Imbalanced 1D Composite (heavy_peak_1d, M=30M, T_s=42.94 s):
+%   block saturates at 7.3--8.8x vs cyclic / omp dynamic at 46.9--50.1x;
+%   guided,64 fails (9.68x); hybrid_fine limited by inter-rank block (12.31x);
+%   Kahan error ~6e-16 vs ~5.6e-14 without Kahan (~80x gap).
+% - Deep-Tree Adaptive 1D (heavy_peak_1d, M=64, n=1, tol=1e-10, T_s=25.54 s):
+%   all static, OpenMP, Hybrid, and unbounded MW (B=1e6) stall at 7.3--9.3x;
+%   mpi_mw with Local Budget exhibits a textbook U-curve peaking at B=256 (45.57x, 6.1x faster than mpi_cyclic).
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{10_load_balancing_1d.png}
+%   \caption{Load balancing on imbalanced 1D composite integration (\texttt{heavy\_peak\_1d}, $M=30\text{M}$).}
+%   \label{fig:lb_1d}
+% \end{figure}
+
+% \begin{figure}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{11_load_balancing_adaptive.png}
+%   \caption{Load balancing on deep-tree adaptive 1D integration (\texttt{heavy\_peak\_1d}, $M=64$, $n=1$, $\tau=10^{-10}$) and Master--Worker Local Budget U-curve.}
+%   \label{fig:lb_adaptive}
+% \end{figure}
+
+\subsection{Critical Discussion and Key Takeaways}
+\label{subsec:critical_discussion}
+% TODO (~0.75 page):
+% Synthesize the 4 key forensic findings:
+% 1. Real hardware heterogeneity on shortCPUQ (straggler effect + all-core Turbo headroom).
+% 2. Hybrid thread pinning collision (-ppn > 1) and disjoint binding fix.
+% 3. Numerical accuracy vs dynamic scheduling trade-off (Kahan at zero overhead vs 12--80x error growth).
+% 4. Limits of static, guided, and hybrid_fine balancing, and necessity of Local Budget in adaptive Master--Worker.

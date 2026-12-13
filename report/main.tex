@@ -1,0 +1,170 @@
+\documentclass[11pt,a4paper]{article}
+
+% --- Layout & Typography ---
+\usepackage[margin=2.4cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{setspace}
+\onehalfspacing
+
+% --- Math, Tables & Figures ---
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{float}
+
+% Works both locally (reading ../results/plots/) and on Overleaf (uploading plots to figures/)
+\graphicspath{{../results/plots/}{figures/}}
+
+% --- Algorithms & Code Listings ---
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{listings}
+\usepackage{xcolor}
+
+% --- Colors & Links ---
+\definecolor{unitnred}{HTML}{B31B1B}
+\definecolor{codebg}{HTML}{F7F7F7}
+\definecolor{codegray}{HTML}{555555}
+\definecolor{codeblue}{HTML}{1B4F72}
+
+\usepackage[
+  colorlinks=true,
+  linkcolor=unitnred,
+  citecolor=codeblue,
+  urlcolor=codeblue
+]{hyperref}
+
+\lstset{
+  backgroundcolor=\color{codebg},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{codeblue}\bfseries,
+  commentstyle=\color{codegray}\itshape,
+  numbers=left,
+  numberstyle=\tiny\color{codegray},
+  numbersep=8pt,
+  frame=single,
+  rulecolor=\color{black!15},
+  breaklines=true,
+  tabsize=4,
+  captionpos=b
+}
+
+% --- Header & Footer ---
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\textcolor{codegray}{HPC4DS (A.Y. 2026--2027) --- Team 25}}
+\fancyhead[R]{\small\textcolor{codegray}{Parallel Gaussian Quadrature}}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\headheight}{14pt}
+
+% =========================================================
+\begin{document}
+
+% --- TITLE PAGE ---
+\begin{titlepage}
+  \centering
+  \vspace*{0.8cm}
+
+  % Optional UniTN logo (place logo_unitn.png in report/ or report/figures/)
+  % \includegraphics[width=0.32\textwidth]{logo_unitn.png}\\[0.8cm]
+
+  {\Large\textsc{University of Trento}}\\[0.25cm]
+  {\normalsize Department of Information Engineering and Computer Science (DISI)}\\[0.15cm]
+  {\normalsize\itshape M.Sc.\ in Data Science}\\[1.4cm]
+
+  {\large\textbf{High Performance Computing for Data Science (HPC4DS)}}\\[0.2cm]
+  {\normalsize Academic Year 2026--2027}\\[1.6cm]
+
+  \rule{\linewidth}{1.2pt}\\[0.55cm]
+  {\huge\bfseries Parallel Numerical Integration using Gaussian Quadrature}\\[0.35cm]
+  {\large\itshape Pure MPI, OpenMP, and Hybrid Strategies on a Heterogeneous HPC Cluster}\\[0.45cm]
+  \rule{\linewidth}{1.2pt}\\[1.6cm]
+
+  {\large\textbf{Final Project Report --- Team 25}}\\[1.2cm]
+
+  \begin{minipage}[t]{0.48\textwidth}
+    \raggedright
+    \textbf{Author(s):}\\[0.25cm]
+    Matteo Brusarosco\\
+    {\small ID: \texttt{[Matricola]}}\\
+    {\small \texttt{[nome.cognome@studenti.unitn.it]}}\\[0.35cm]
+    % Uncomment if there is a second team member:
+    % Full Name\\
+    % {\small ID: \texttt{[Matricola]}}\\
+    % {\small \texttt{[nome.cognome@studenti.unitn.it]}}
+  \end{minipage}
+  \hfill
+  \begin{minipage}[t]{0.45\textwidth}
+    \raggedleft
+    \textbf{Instructor:}\\[0.25cm]
+    Prof.\ Sandro Fiore, Ph.D.\\[0.8cm]
+    \textbf{Date:}\\[0.25cm]
+    \today
+  \end{minipage}
+
+  \vfill
+
+  \begin{flushleft}
+    \small
+    \textbf{GitHub Repository:}
+    \url{https://github.com/hpc-for-ds-team-25/parallel-numerical-integration-using-gaussian-quadrature}
+  \end{flushleft}
+\end{titlepage}
+
+% --- ABSTRACT & TABLE OF CONTENTS ---
+\pagenumbering{roman}
+\begin{abstract}
+\noindent
+Numerical integration of oscillatory, multi-dimensional, and sharply localized functions is a core computational kernel
+in scientific computing and data science. While Gauss--Legendre quadrature achieves high algebraic precision
+($2n-1$ with $n$ nodes) and rapid $O(h^{2n})$ convergence in composite form, evaluating large 1D, 3D tensor-product,
+and adaptive domains demands substantial computational throughput.
+
+In this report, we design, implement from scratch in C11, and evaluate parallel Gauss-Legendre quadrature across
+four paradigms: Sequential, Pure MPI, Pure OpenMP, and Hybrid MPI+OpenMP, covering composite 1D, flattened 3D, and deep-tree adaptive 1D integration.
+Profiling the verified serial baseline shows that Phase~2 quadrature evaluation accounts for over $99.9999\%$ of execution time,
+motivating replicated local node/weight computation and targeted parallelization paired with Kahan compensated summation
+to preserve machine-precision accuracy ($\sim 10^{-16}$).
+
+Experiments up to $64$ cores demonstrate strong scalability up to $55$--$57\times$ ($E = 86$--$89\%$) in single-node OpenMP,
+and near-ideal multi-node relative efficiency from $P=4$ to $P=64$ in Pure MPI ($92$--$96\%$) and Hybrid MPI+OpenMP ($96.5$--$101.2\%$),
+with $4\times 16$ hybrid splits outperforming $64\times 1$ Pure MPI by up to $13\%$.
+Weak scaling reaches $1.28$ billion panels with $97$--$100\%$ relative efficiency. On highly imbalanced workloads,
+cyclic and dynamic schemes reach $47$--$50\times$ speedup versus $7$--$9\times$ for block partitioning,
+while our MPI Master-Worker design with a Local Budget ($B=256$) achieves $45.57\times$ on deep-tree
+adaptive refinement, $6.1\times$ faster than static cyclic distribution.
+
+Finally, a forensic hardware analysis
+quantifies how cluster CPU heterogeneity, all-core Turbo headroom, hybrid thread pinning, and Kahan summation govern
+real-world performance and numerical stability.
+\end{abstract}
+
+\vspace{0.8cm}
+\tableofcontents
+\clearpage
+
+% --- MAIN BODY ---
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\input{sections/01_introduction}
+\input{sections/02_parallel_design}
+\input{sections/03_implementation}
+\input{sections/04_performance_analysis}
+\input{sections/05_conclusions}
+\input{sections/06_use_of_ai_tools}
+
+% --- REFERENCES ---
+\clearpage
+\bibliographystyle{unsrt}
+\bibliography{references}
+
+\end{document}

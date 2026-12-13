@@ -1,0 +1,40 @@
+\section{Parallel Design and State of the Art}
+\label{sec:parallel_design}
+
+\subsection{State of the Art and Related Work}
+\label{subsec:sota}
+% TODO (~0.75 page):
+% - Gauss--Legendre rules & node/weight computation \cite{abramowitz1964handbook,golub1969calculation,bogaert2014iteration}.
+% - Adaptive quadrature & error estimation \cite{piessens1983quadpack,gonnet2012review,rice1975metalgorithm}.
+% - Parallel & distributed numerical integration \cite{bull1992numerical,dedoncker2001parint}.
+% - PCAM methodology \cite{foster1995designing} and MPI/OpenMP standards \cite{mpi31,openmp50}.
+
+\subsection{Distributed-Memory Design: PCAM for Pure MPI}
+\label{subsec:pcam_mpi}
+% Source: docs/dev_notes/going_parallel_PCAM_pureMPI.md
+% TODO (~1 page):
+% - Partitioning: 1D panels, 3D linear index flattening (0..M^3-1), adaptive intervals [l,r].
+% - Communication: no input scatter, single 8-byte MPI_Reduce(MPI_SUM) in static modes,
+%   point-to-point Master--Worker in adaptive mode, local gauss_rule_init replication.
+% - Agglomeration: static block (remainder handling) vs static cyclic vs dynamic Master--Worker
+%   with Local Budget B (granularity trade-off and P-1 worker master overhead).
+% - Mapping: 1 rank per physical core; pack:excl vs scatter:excl trade-offs.
+
+\subsection{Shared-Memory Design: OpenMP and Data Dependence Analysis}
+\label{subsec:openmp_design}
+% Source: docs/dev_notes/going_parallel_openmp.md & docs/dev_notes/gauss_integration_data_deps.ods
+% TODO (~1 page, MANDATORY Lecture 23 Slide 7):
+% - Coarse-grain (#pragma omp parallel + per-thread Kahan) vs Fine-grain (omp parallel for schedule(runtime)).
+% - 3D flattening vs collapse(3) rationale.
+% - Line-numbered code snippet of the core OpenMP loop.
+% - Table 2: OpenMP Data Dependences Table (ID, Memory Location, Earlier Statement,
+%   Later Statement, Loop-carried?, Kind of Dataflow [Flow/Anti/Output], Comments/Resolution).
+
+\subsection{Hybrid MPI + OpenMP Two-Level Design}
+\label{subsec:hybrid_design}
+% Source: docs/dev_notes/going_parallel_hybrid.md
+% TODO (~0.5--0.75 page):
+% - Two-level parallelism (R MPI ranks x T OpenMP threads = P cores).
+% - MPI_THREAD_FUNNELED rationale vs MPI_THREAD_MULTIPLE lock overhead.
+% - Coarse vs fine hybrid combinations (note block inter-rank in 1D fine vs cyclic in adaptive fine).
+% - Disjoint core pinning (OMP_PLACES=cores, OMP_PROC_BIND=close, -bind-to core:T when -ppn > 1).
