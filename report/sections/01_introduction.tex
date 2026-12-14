@@ -114,6 +114,81 @@ dynamic parallel scheduling strategies analyzed in Sections~\ref{sec:parallel_de
 %   and Phase 2 (Composite 1D / 3D / explicit-stack Adaptive 1D with Kahan compensated summation \cite{kahan1965further}).
 % - Asymptotic time and space complexity:
 %   Phase 1: O(n^2); Phase 2: O(Mn) in 1D, O(M^3 n^3) in 3D, O(S*n) in adaptive; Space: O(n) + O(depth).
+The sequential algorithm is split into two phases, which are timed separately.
+\paragraph{Phase 1}computes the canonical $n$-point rule on $[-1,1]$ \textit{once}. The computation exploits the symmetry
+around $0$ of $[-1,1]$ , requiring the computation of only $m = \lfloor (n+1)/2 \rfloor$ roots ($i = 1, \dots, m$).
+\paragraph{Phase 2} evaluates the integral over the domain.
+
+
+\begin{algorithm}[H]
+\caption{Sequential Two-Phase Gauss--Legendre Quadrature}
+\label{alg:sequential}
+\small
+\begin{algorithmic}[1]
+\Procedure{GaussRuleInit}{$n$} \Comment{Phase 1: canonical nodes $\xi_i$ and weights $w_i$ on $[-1,1]$}
+  \State $m \gets \lfloor (n + 1)/2 \rfloor$
+  \For{$i = 1$ \textbf{to} $m$}
+    \State $\xi \gets \cos\!\left(\pi \frac{i - 0.25}{n + 0.5}\right)$ \Comment{Tricomi asymptotic initial guess}
+    \Repeat
+      \State Evaluate $P_n(\xi)$ and $P_{n-1}(\xi)$ via three-term recurrence~\eqref{eq:legendre_rec}
+      \State $P_n'(\xi) \gets \frac{n}{\xi^2 - 1}\bigl(\xi\,P_n(\xi) - P_{n-1}(\xi)\bigr)$ \Comment{Derivative~\eqref{eq:legendre_weights}}
+      \State $\Delta\xi \gets P_n(\xi) / P_n'(\xi)$; \quad $\xi \gets \xi - \Delta\xi$
+    \Until{$|\Delta\xi| < 10^{-15}$}
+    \State $w \gets 2 / \bigl((1 - \xi^2)\,[P_n'(\xi)]^2\bigr)$
+    \State $\text{nodes}[i-1] \gets -\xi,\; \text{nodes}[n-i] \gets \xi$; \quad $\text{weights}[i-1] \gets w,\; \text{weights}[n-i] \gets w$
+  \EndFor
+  \State \Return $(\text{nodes}, \text{weights})$
+\EndProcedure
+
+\vspace{0.3em}
+\Procedure{Integrate1DComposite}{$f, a, b, M, \text{rule}$} \Comment{Phase 2: uniform 1D (3D uses 3 nested loops)}
+  \State $h \gets (b - a)/M$; \quad $h_2 \gets h/2$; \quad $\text{total} \gets 0$; \quad $c \gets 0$
+  \For{$k = 0$ \textbf{to} $M - 1$}
+    \State $m_k \gets a + k\,h + h_2$ \Comment{Direct midpoint: no drift, no loop-carried dependence}
+    \State $q \gets h_2 \sum_{i=0}^{n-1} \text{rule.weights}[i]\, f(m_k + h_2\,\text{rule.nodes}[i])$
+    \State $y \gets q - c$; \quad $t \gets \text{total} + y$; \quad $c \gets (t - \text{total}) - y$; \quad $\text{total} \gets t$ \Comment{Kahan summation~\cite{kahan1965further}}
+  \EndFor
+  \State \Return $\text{total}$
+\EndProcedure
+
+\vspace{0.3em}
+\Procedure{Integrate1DAdaptive}{$f, a, b, M_0, \tau, d_{\max}, \text{rule}$} \Comment{Phase 2: explicit-stack DFS}
+  \State Initialize heap stack $\mathcal{S}$; \quad $h \gets (b - a)/M_0$; \quad $\text{total} \gets 0$; \quad $c \gets 0$
+  \For{$k = M_0 - 1$ \textbf{downto} $0$}
+    \State $l \gets a + k\,h$; \quad $r \gets (k = M_0 - 1)\;?\; b : a + (k+1)\,h$
+    \State \Call{Push}{$\mathcal{S}, (l, r, Q_n(l, r), 0)$}
+  \EndFor
+  \While{$\mathcal{S}$ is not empty}
+    \State $(l, r, I_{\text{coarse}}, d) \gets \text{\Call{Pop}{$\mathcal{S}$}}$; \quad $m \gets (l + r)/2$
+    \State $I_{\text{left}} \gets Q_n(l, m)$; \quad $I_{\text{right}} \gets Q_n(m, r)$; \quad $I_{\text{fine}} \gets I_{\text{left}} + I_{\text{right}}$
+    \If{$|I_{\text{fine}} - I_{\text{coarse}}| \le \tau \cdot \frac{r - l}{b - a}$ \textbf{or} $d \ge d_{\max}$} \Comment{Criterion~\eqref{eq:adaptive_criterion}}
+      \State Accumulate $I_{\text{fine}}$ into $(\text{total}, c)$ via Kahan summation
+    \Else
+      \State \Call{Push}{$\mathcal{S}, (m, r, I_{\text{right}}, d + 1)$}; \quad \Call{Push}{$\mathcal{S}, (l, m, I_{\text{left}}, d + 1)$}
+    \EndIf
+  \EndWhile
+  \State \Return $\text{total}$
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+
+\begin{table}[H]
+  \centering
+  \caption{Asymptotic time and space complexity of the sequential Gauss--Legendre algorithm, where $n$ is the quadrature order, $M$ is the number of panels per axis, $M_0$ is the number of initial adaptive seed panels, $d_{\max}$ is the maximum bisection depth, $S$ is the total number of evaluated adaptive subintervals, and $C_f$ is the cost of a single integrand evaluation.}
+  \label{tab:complexity}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}l c c >{\raggedright\arraybackslash}p{4.9cm}@{}}
+    \toprule
+    \textbf{Phase / Mode} & \textbf{Time} & \textbf{Space} & \textbf{Memory \& Execution Profile} \\
+    \midrule
+    Phase 1: \texttt{gauss\_rule\_init} & $\mathcal{O}(n^2)$ & $\mathcal{O}(n)$ & $\lceil n/2 \rceil$ roots $\times$ 4--6 Newton iters; $16n$ bytes ($128\text{ B}$ at $n=8$) \\
+    Phase 2: Composite 1D & $\mathcal{O}(M n\, C_f)$ & $\mathcal{O}(n)$ & L1-resident rule; zero DRAM streaming; compute-bound \\
+    Phase 2: Composite 3D & $\mathcal{O}(M^3 n^3\, C_f)$ & $\mathcal{O}(n)$ & Cubic growth in $M, n$; hoisted $w_i w_j$ and $(h/2)^3$ \\
+    Phase 2: Adaptive 1D & $\mathcal{O}(S n\, C_f)$ & $\mathcal{O}(n + M_0 + d_{\max})$ & Explicit LIFO heap stack avoids $\mathcal{O}(2^{d_{\max}})$ BFS blow-up \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \subsection{Baseline Declaration and Serial Profiling}
 \label{subsec:baseline_profiling}
