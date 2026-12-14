@@ -3,12 +3,6 @@
 
 \subsection{Problem Statement and Mathematical Formulation}
 \label{subsec:problem_statement}
-% TODO (~1 page):
-% - Scientific motivation for high-precision numerical integration.
-% - Gauss--Legendre quadrature on [-1, 1] (degree of exactness 2n-1) and affine change of variables to [a, b].
-% - Composite 1D rule (M panels, width h=(b-a)/M, convergence O(h^{2n})).
-% - Tensor-product 3D composite rule (M^3 cells, n^3 evaluations per cell).
-% - Adaptive 1D composite rule (error estimate |Q(l,m)+Q(m,r) - Q(l,r)| vs tolerance).
 Most integrals in data science and scientific computing do not have a closed-form antiderivative, thus
 direct computation is not possible. To resolve such integrals we have to approximate the definite integral
 $\int_a^b f(x)\,dx$ as a weighted sum of function evaluations: $\sum_{i=1}^{n} w_i f(x_i)$.
@@ -18,7 +12,100 @@ positions and only optimize the weights. With $n$ points, these rules are exact 
 
 \textbf{Gauss-Legendre}~\cite{dow_uofa_gauss} quadrature lets both the $n$ nodes and the $n$ weights $w_i$ be chosen freely ($2n$ degrees of freedom).
 That doubles the algebraic precision, making it possible to integrate with zero error polynomials up to degree
-$2n-1$.
+$2n-1$. \textit{Gauss-Legendre} nodes $\xi_i$ and weights $w_i$ are always defined on the canonical interval
+$[-1, 1]$. Defining the rule on the canonical interval $[-1, 1]$ both exploits the odd/even symmetry of Legendre polynomials
+around $0$ and lets a single precomputed set of nodes and weights be mapped onto any interval or panel.
+To integrate over any finite interval $[a, b]$, we linearly stretch and shift $[-1, 1]$ onto $[a, b]$ via the affine map
+\begin{equation}
+  x(\xi) = \underbrace{\frac{a + b}{2}}_{\text{midpoint}} + \underbrace{\frac{b - a}{2}}_{\text{half-width}}\,\xi,
+  \qquad
+  dx = \frac{b - a}{2}\,d\xi,
+\end{equation}
+which transforms the canonical rule on $[-1, 1]$ into the general $[a, b]$ quadrature formula:
+\begin{equation}
+  \int_{-1}^{1} g(\xi)\,d\xi \approx \sum_{i=1}^{n} w_i\, g(\xi_i),
+  \qquad
+  \int_{a}^{b} f(x)\,dx \approx \frac{b - a}{2} \sum_{i=1}^{n} w_i\, f\!\left(\frac{b - a}{2}\,\xi_i + \frac{a + b}{2}\right).
+  \label{eq:gl_basic}
+\end{equation}
+
+The nodes $\xi_i \in (-1,1)$ are the \textbf{distinct real roots} (i.e. $P_n(\xi_i) = 0$),
+of the $n$-th \textbf{Legendre polynomial} $P_n(\xi)$. They are generated via the three-term recurrence~\eqref{eq:legendre_rec},
+and their derivative yields the corresponding weights~\eqref{eq:legendre_weights}:
+\begin{equation}
+  P_0(\xi) = 1, \quad P_1(\xi) = \xi, \quad
+  k\,P_k(\xi) = (2k - 1)\,\xi\,P_{k-1}(\xi) - (k - 1)\,P_{k-2}(\xi) \quad (k = 2, \dots, n),
+  \label{eq:legendre_rec}
+\end{equation}
+\begin{equation}
+  P_n'(\xi) = \frac{n}{\xi^2 - 1}\bigl(\xi\,P_n(\xi) - P_{n-1}(\xi)\bigr),
+  \qquad
+  w_i = \frac{2}{(1 - \xi_i^2)\,[P_n'(\xi_i)]^2}.
+  \label{eq:legendre_weights}
+\end{equation}
+
+All weights $w_i$ are strictly \textbf{positive}, preventing cancellation of panels, and also $\sum_{i=1}^n w_i = 2$
+(which is the length of $[-1,1]$). Moreover, the symmetry of $P_n(\xi)$ around $0$ yields mirrored
+pairs ($\xi_{n+1-i} = -\xi_i$, $w_{n+1-i} = w_i$), so only $m = \lfloor (n+1)/2 \rfloor$ roots need to be computed explicitly, as
+illustrated in Figure~\ref{fig:gauss_overview}(a).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{00_gauss_quadrature_overview.png}
+  \caption{Visual overview of the three 1D Gauss-Legendre formulations: (a)~reference $n=5$ nodes $\xi_i$ and symmetric weights $w_i$ on $[-1,1]$ compared against uniform Newton--Cotes spacing; (b)~composite 1D grid partitioning $[a,b]$ into $M=4$ uniform panels of width $h=(b-a)/M$; and (c)~two-level adaptive 1D bisection concentrating deep refinement around a localized peak while leaving flat regions coarse.}
+  \label{fig:gauss_overview}
+\end{figure}
+
+While a single $n$-point rule is accurate for smooth functions over narrow intervals,
+oscillatory, multi-dimensional, and sharply localized integrands require extending
+Gauss-Legendre quadrature into three scalable formulations.
+
+\paragraph{Composite 1D Quadrature.}
+A single $n$-point rule over a wide oscillatory interval $[a,b]$ is not accurate unless $n$ is very large.
+Instead, we partition $[a,b]$ into $M$ sub-intervals (Figure~\ref{fig:gauss_overview}(b)), also called \textbf{panels}, each of width $h=(b-a)/M$ and midpoint
+$m_k = a + (k + \tfrac{1}{2})h$. The Gauss-Legendre rule is applied to each panel independently. This both increases the total
+evaluations ($M \cdot n$) and reduces the error of the approximation ($\mathcal{O}(h^{2n})$ for smooth functions $f \in C^{2n}[a,b]$):
+\begin{equation}
+  I_{M,n}^{(1\mathrm{D})} = \frac{h}{2} \sum_{k=0}^{M-1} \sum_{i=1}^{n} w_i\, f\!\left(m_k + \frac{h}{2}\,\xi_i\right),
+  \qquad
+  h = \frac{b - a}{M}, \quad m_k = a + \left(k + \frac{1}{2}\right)h,
+  \label{eq:composite_1d}
+\end{equation}
+\begin{equation}
+  E_{M,n} = \frac{(b - a)\,h^{2n}\,(n!)^4}{(2n + 1)\,[(2n)!]^3}\,f^{(2n)}(\bar{\eta}) = \mathcal{O}\!\left(h^{2n}\right),
+  \qquad \bar{\eta} \in (a, b).
+  \label{eq:error_1d}
+\end{equation}
+
+\paragraph{Composite 3D Tensor-Product Quadrature.}
+To integrate in 3D over a cubic domain $[a, b]^3$, we split each axis into $M$ panels (giving \textbf{$M^3$ cubic cells})
+and take the tensor product of the 1D $n$-point rule along $x$, $y$, and $z$ ($n^3$ points per cell).
+Because the total number of evaluations grows as $M^3 n^3$ (the curse of dimensionality), the computation becomes expensive very quickly, requiring minutes on a single core even for moderate grids:
+\begin{equation}
+  I_{M,n}^{(3\mathrm{D})} = \left(\frac{h}{2}\right)^{\!3}
+  \sum_{k_x=0}^{M-1} \sum_{k_y=0}^{M-1} \sum_{k_z=0}^{M-1}
+  \sum_{i=1}^{n} \sum_{j=1}^{n} \sum_{l=1}^{n}
+  w_i w_j w_l \, f\!\left(m_{k_x} + \frac{h}{2}\xi_i,\; m_{k_y} + \frac{h}{2}\xi_j,\; m_{k_z} + \frac{h}{2}\xi_l\right).
+  \label{eq:composite_3d}
+\end{equation}
+
+\paragraph{Adaptive 1D Bisection.}
+For functions with sharp localized peaks or rapid local variations, a uniform composite grid wastes most
+of its evaluations on smooth, flat regions. Starting from $M_0$ initial seed panels over $[a, b]$, our
+two-level adaptive Gauss-Legendre scheme evaluates each active interval $[l, r]$ both coarsely using a
+single $n$-point estimate $Q_n(l, r)$ and finely by summing two $n$-point estimates over its left and right
+halves, $Q_n(l, m) + Q_n(m, r)$, where $m = (l + r)/2$. The fine estimate is accepted whenever the local
+error satisfies a width-proportional tolerance or reaches the maximum recursion depth $d_{\max}$:
+\begin{equation}
+  e(l, r) = \bigl|\,Q_n(l, m) + Q_n(m, r) - Q_n(l, r)\,\bigr| \le \tau \cdot \frac{r - l}{b - a}
+  \qquad \text{or} \qquad d \ge d_{\max},
+  \label{eq:adaptive_criterion}
+\end{equation}
+where $\tau$ is the global error tolerance and $d$ is the current bisection depth. Otherwise, $[l, r]$ is
+split into $[l, m]$ and $[m, r]$ for further refinement. As shown in Figure~\ref{fig:gauss_overview}(c),
+this concentrates deep recursive subdivision around sharp features while keeping flat regions coarse;
+however, the resulting uneven refinement tree introduces severe spatial load imbalance, motivating the
+dynamic parallel scheduling strategies analyzed in Sections~\ref{sec:parallel_design} and~\ref{sec:performance}.
 
 \subsection{Sequential Algorithm, Numerical Stability, and Complexity}
 \label{subsec:sequential_algorithm}
