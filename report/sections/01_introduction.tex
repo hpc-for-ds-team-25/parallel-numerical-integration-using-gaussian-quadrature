@@ -115,9 +115,19 @@ dynamic parallel scheduling strategies analyzed in Sections~\ref{sec:parallel_de
 % - Asymptotic time and space complexity:
 %   Phase 1: O(n^2); Phase 2: O(Mn) in 1D, O(M^3 n^3) in 3D, O(S*n) in adaptive; Space: O(n) + O(depth).
 The sequential algorithm is split into two phases, which are timed separately.
-\paragraph{Phase 1}computes the canonical $n$-point rule on $[-1,1]$ \textit{once}. The computation exploits the symmetry
-around $0$ of $[-1,1]$ , requiring the computation of only $m = \lfloor (n+1)/2 \rfloor$ roots ($i = 1, \dots, m$).
-\paragraph{Phase 2} evaluates the integral over the domain.
+\paragraph{Phase 1} computes the canonical $n$-point rule on $[-1,1]$ \textit{once}. The computation exploits the symmetry
+around $0$ of $[-1,1]$, requiring the computation of only $m = \lfloor (n+1)/2 \rfloor$ roots ($i = 1, \dots, m$).
+For each of these $m$ non-negative roots, Newton-Raphson starts from Tricomi's asymptotic initial guess (Algorithm~\ref{alg:sequential}, line~4)
+and evaluates $P_n(\xi)$ and $P_n'(\xi)$ via~\eqref{eq:legendre_rec}--\eqref{eq:legendre_weights}.
+The iteration then converges quadratically to $|\Delta\xi| < 10^{-15}$ in $4$--$6$ steps without risk of root-jumping.
+\paragraph{Phase 2} evaluates the integral over the domain. The actual evaluation changes based on the function type (1D, 3D, 1D adaptive for peaks).
+For \textbf{Composite 1D} we loop each panel $k = 0 \dots M-1$ and compute each midpoint directly with $mid = a + k * h + half_h$. Then on each panel
+we call \textbf{\textit{eval\_panel\_1d\_mid()}} and accumulate with \textbf{Kahan summation} the remainder,
+which is added back on the total result at the end.
+\textbf{Composite 3D} extends the same pattern we use for the \textit{composite 1D} implementation to a triple loop
+$(k_x, k_y, k_z) \in [0, M)^3$, calling \textbf{\textit{eval\_cell\_3d}}.
+
+
 
 
 \begin{algorithm}[H]
