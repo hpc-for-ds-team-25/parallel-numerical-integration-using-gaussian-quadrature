@@ -122,7 +122,7 @@ and evaluates $P_n(\xi)$ and $P_n'(\xi)$ via~\eqref{eq:legendre_rec}--\eqref{eq:
 The iteration then converges quadratically to $|\Delta\xi| < 10^{-15}$ in $4$--$6$ steps without risk of root-jumping.
 \paragraph{Phase 2} evaluates the integral over the domain. The actual evaluation changes based on the function type (1D, 3D, 1D adaptive for peaks).
 
-For \textbf{Composite 1D} we loop each panel $k = 0 \dots M-1$ and compute each midpoint directly with $mid = a + k * h + half_h$. Then on each panel
+For \textbf{Composite 1D} we loop each panel $k = 0 \dots M-1$ and compute each midpoint directly with \texttt{mid = a + k * h + half\_h}. Then on each panel
 we call \textbf{\textit{eval\_panel\_1d\_mid()}} and accumulate with \textbf{\textit{Kahan summation}} the remainder,
 which is added back on each iteration.
 
@@ -203,11 +203,21 @@ Additional design choices:
 \end{algorithm}
 
 \paragraph{Asymptotic Complexity and Architectural Profile.}
-Table~\ref{tab:complexity} summarizes the time and space complexity of both phases, where $C_f$ denotes the cost of a single integrand evaluation and $S$ is the total number of $n$-point subinterval evaluations performed across an adaptive refinement tree.
-In Phase~1, \texttt{gauss\_rule\_init} computes $\lceil n/2 \rceil = \mathcal{O}(n)$ roots, each requiring a constant number of quadratically convergent Newton--Raphson iterations ($4$--$6$) over an $\mathcal{O}(n)$ three-term recurrence, giving $\mathcal{O}(n^2)$ time and $\mathcal{O}(n)$ space.
-In Phase~2, execution time scales linearly with the total number of quadrature evaluations---$\mathcal{O}(M n\, C_f)$ in composite~1D, $\mathcal{O}(M^3 n^3\, C_f)$ in composite~3D, and $\mathcal{O}(S n\, C_f)$ in adaptive~1D---while space remains $\mathcal{O}(n)$ for both composite modes and is strictly bounded by $\mathcal{O}(n + M_0 + d_{\max})$ in adaptive mode thanks to depth-first LIFO stack traversal (avoiding the exponential $\mathcal{O}(2^{d_{\max}})$ memory growth of breadth-first traversal).
-From a hardware perspective, for our benchmark order $n = 8$, the precomputed \texttt{nodes} and \texttt{weights} arrays occupy only $2 \times 8 \times 8 = 128\text{ bytes}$ (two $64$-byte cache lines), remaining permanently resident in each core's L1 data cache.
-Because panel coordinates are computed on the fly in registers without streaming large arrays from DRAM and each quadrature point triggers costly transcendental evaluations (\texttt{exp}, \texttt{sin}, \texttt{cos}, or multi-peak loops), the kernel exhibits high arithmetic intensity and is strongly \textbf{compute-bound}---explaining why multi-core scaling in Section~\ref{sec:performance} is bounded by CPU all-core Turbo frequency and workload balance rather than memory bandwidth.
+Table~\ref{tab:complexity} summarizes the time and space complexity of both phases, where $C_f$ denotes the cost of
+a single integrand evaluation and $S$ is the total number of $n$-point subinterval evaluations performed across an adaptive refinement tree.
+In Phase~1, \texttt{gauss\_rule\_init} computes $\lceil n/2 \rceil = \mathcal{O}(n)$ roots, each requiring a constant number of
+quadratically convergent Newton--Raphson iterations ($4$--$6$) over an $\mathcal{O}(n)$ three-term recurrence, giving $\mathcal{O}(n^2)$
+time and $\mathcal{O}(n)$ space.
+In Phase~2, execution time scales linearly with the total number of quadrature evaluations, so we have $\mathcal{O}(M n\, C_f)$ in composite~1D,
+$\mathcal{O}(M^3 n^3\, C_f)$ in composite~3D, and $\mathcal{O}(S n\, C_f)$ in adaptive~1D, while space remains $\mathcal{O}(n)$ for both
+composite modes and is strictly bounded by $\mathcal{O}(n + M_0 + d_{\max})$ in adaptive mode thanks to depth-first LIFO stack traversal
+(avoiding the exponential $\mathcal{O}(2^{d_{\max}})$ memory growth of breadth-first traversal).
+From a hardware perspective, for our benchmark order $n = 8$, the precomputed \texttt{nodes} and \texttt{weights} arrays occupy only
+$2 \times 8 \times 8 = 128\text{ bytes}$ (two $64$-byte cache lines), remaining permanently resident in each core's L1 data cache.
+Because panel coordinates are computed on the fly in registers without streaming large arrays from DRAM and each quadrature point triggers
+costly transcendental evaluations (\texttt{exp}, \texttt{sin}, \texttt{cos}, or multi-peak loops), the kernel exhibits high arithmetic intensity
+and is strongly \textbf{compute-bound}, explaining why multi-core scaling in Section~\ref{sec:performance} is bounded by CPU all-core Turbo
+frequency and workload balance rather than memory bandwidth.
 
 \begin{table}[H]
   \centering
