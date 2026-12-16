@@ -109,11 +109,6 @@ dynamic parallel scheduling strategies analyzed in Sections~\ref{sec:parallel_de
 
 \subsection{Sequential Algorithm, Numerical Stability, and Complexity}
 \label{subsec:sequential_algorithm}
-% TODO (~1 page):
-% - Algorithm 1 (pseudocode): Phase 1 (Newton--Raphson on Legendre polynomials P_n(x))
-%   and Phase 2 (Composite 1D / 3D / explicit-stack Adaptive 1D with Kahan compensated summation \cite{kahan1965further}).
-% - Asymptotic time and space complexity:
-%   Phase 1: O(n^2); Phase 2: O(Mn) in 1D, O(M^3 n^3) in 3D, O(S*n) in adaptive; Space: O(n) + O(depth).
 The sequential algorithm is split into two phases, which are timed separately.
 \paragraph{Phase 1} computes the canonical $n$-point rule on $[-1,1]$ \textit{once}. The computation exploits the symmetry
 around $0$ of $[-1,1]$, requiring the computation of only $m = \lfloor (n+1)/2 \rfloor$ roots ($i = 1, \dots, m$).
@@ -238,9 +233,50 @@ frequency and workload balance rather than memory bandwidth.
 
 \subsection{Baseline Declaration and Serial Profiling}
 \label{subsec:baseline_profiling}
-% TODO (~0.75 page, MANDATORY Lecture 23 Slide 4):
-% - Explicitly declare the starting point: all C11 implementations (Serial, MPI, OpenMP, Hybrid)
-%   were written from scratch from mathematical theory without delegating the core solver to external libraries.
-% - Insert Table 1 (Serial Profiling Breakdown from results/tables/serial_profiling_table.md):
-%   Phase 1 t_nodes = 6.0--9.4 us (< 0.0001%) vs Phase 2 t_eval (> 99.9999%).
-% - Data-driven conclusion: parallelize only Phase 2 and replicate gauss_rule_init locally on each rank.
+All four implementations (\texttt{quad\_serial}, \texttt{quad\_mpi},
+\texttt{quad\_omp}, \texttt{quad\_hybrid}) were designed and implemented from scratch
+directly from mathematical Gauss-Legendre theory \cite{dow_uofa_gauss,kahan1965further}
+without adopting pre-existing sequential code or delegating root-finding / quadrature to external
+numerical libraries (such as GSL or QUADPACK).
+The code has only standard dependencies, such as the math library \texttt{-lm} and the parallel runtimes
+\texttt{MPICH 3.4.2} and \texttt{OpenMP}~\cite{mpi31,openmp50}.
+To guarantee a fair baseline, every version links against the exact same shared modules in \texttt{src/common/},
+and compiles with the same compilation flags, which also include \texttt{-O3} for optimized sequential code.
+
+Both phases were profiled to understand where exactly the computation took the most time. To capture the
+wall-clock time we used the \texttt{gettimeofday} function. CLI parsing and CSV outputting are excluded
+from the profiling parts. The profiling was made across 5 runs on the same HPC node and the results are shown
+in Table~\ref{tab:serial_profiling}. Comparing the serial results against exact analytical integrals confirms
+IEEE-754 double machine precision ($1.25$--$6.66 \times 10^{-16}$), validating Kahan summation and
+establishing a ground truth for parallel correctness checks.
+
+The profiling of the two phases also made an empirical confirmation of the complexity we have
+calculated initially (Table~\ref{tab:complexity}).
+
+As we can see in Table~\ref{tab:serial_profiling}, Phase~1 represents less than $0.0001\%$ of the total computation,
+while Phase~2 covers the remaining $> 99.9999\%$, signaling us that the parallelizing efforts should be directed only
+in the second phase of the algorithm (\textbf{\textit{Amdahl's Law}}).
+
+
+
+\begin{table}[H]
+  \centering
+  \caption{Serial profiling breakdown of Phase~1 (\texttt{t\_nodes}) versus Phase~2 (\texttt{t\_eval}) across all seven benchmark workloads at quadrature order $n = 8$. Here $M$ denotes panels per axis in 3D, total panels in 1D, and initial seed panels in adaptive mode.}
+  \label{tab:serial_profiling}
+  \footnotesize
+  \setlength{\tabcolsep}{4.5pt}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}llrrrrrr@{}}
+    \toprule
+    \textbf{Mode} & \textbf{Integrand} & \textbf{Panels ($M$)} & \textbf{Phase 1 ($\mu$s)} & \textbf{Phase 2 (s)} & \textbf{Ph.~1 (\%)} & \textbf{Ph.~2 (\%)} & \textbf{Max Abs.\ Err.} \\
+    \midrule
+    \texttt{3d}       & \texttt{heavy\_3d}      & $126$          & $6.0$ & $72.679 \pm 0.0044$  & $0.000008$ & $99.999992$ & $1.32 \times 10^{-16}$ \\
+    \texttt{3d}       & \texttt{heavy\_3d}      & $160$          & $7.0$ & $158.291 \pm 0.0012$ & $0.000004$ & $99.999996$ & $1.25 \times 10^{-16}$ \\
+    \texttt{3d}       & \texttt{heavy\_3d}      & $200$          & $6.6$ & $290.154 \pm 0.0007$ & $0.000002$ & $99.999998$ & $1.53 \times 10^{-16}$ \\
+    \texttt{1d}       & \texttt{osc\_1d}        & $250\text{M}$  & $7.2$ & $122.395 \pm 0.0002$ & $0.000006$ & $99.999994$ & $3.36 \times 10^{-16}$ \\
+    \texttt{1d}       & \texttt{osc\_1d}        & $20\text{M}$   & $6.8$ & $9.792 \pm 0.0003$   & $0.000069$ & $99.999931$ & $2.50 \times 10^{-16}$ \\
+    \texttt{1d}       & \texttt{heavy\_peak\_1d} & $30\text{M}$   & $9.4$ & $71.287 \pm 0.0379$  & $0.000013$ & $99.999987$ & $6.66 \times 10^{-16}$ \\
+    \texttt{adaptive} & \texttt{heavy\_peak\_1d} & $8\text{M}$    & $7.8$ & $57.150 \pm 0.0011$  & $0.000014$ & $99.999986$ & $6.66 \times 10^{-16}$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
