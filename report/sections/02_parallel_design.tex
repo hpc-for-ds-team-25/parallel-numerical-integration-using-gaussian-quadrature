@@ -3,10 +3,39 @@
 
 \subsection{State of the Art and Related Work}
 \label{subsec:sota}
-% TODO (~0.75 page):
-% - Gauss-Legendre rules & node/weight computation \cite{dow_uofa_gauss,golub1969calculation}.
-% - Compensated summation \cite{kahan1965further} and parallel adaptive numerical integration \cite{dedoncker1999parint}.
-% - PCAM methodology \cite{foster1995designing}, parallel programming \cite{pacheco2011introduction}, and MPI/OpenMP standards \cite{mpi31,openmp50}.
+Gaussian quadrature is the standard family for high-order rules in scientific computing because optimizing
+both the nodes and the weights yields exactness up to degree $2n-1$~\cite{dow_uofa_gauss}.
+
+General numerical libraries, like \textit{GSL} and \textit{QUADPACK}, commonly compute nodes and weights with the \textbf{Golub--Welsch} algorithm~\cite{golub1969calculation},
+which turns the orthogonal-polynomial recurrence into a symmetric tridiagonal matrix eigenvalue problem in $\mathcal{O}(n^2)$ time.
+
+Golub--Welsch works for arbitrary weight functions, but requires a tridiagonal eigensolver. For Gauss--Legendre, direct Newton--Raphson
+on $P_n(\xi)$ starting from Tricomi's guess achieves the same $\mathcal{O}(n^2)$ complexity and machine precision in $\approx 30$ lines of
+dependency-free C code, ideal for lightweight per-rank replication.
+
+When composite quadrature scales to $10^8\text{--}10^9$ panels, standard floating-point summation suffers growing rounding errors
+and non-deterministic parallel reduction order. \textbf{Kahan compensated summation}~\cite{kahan1965further} keeps rounding error
+at $\mathcal{O}(\epsilon_{\text{mach}})$ inside each worker at negligible runtime cost---motivating our accuracy vs.\ scheduling comparison in
+Section~\ref{sec:performance}.
+
+While uniform composite rules are strongly parallel, \textbf{PARINT} by de Doncker et al.~\cite{dedoncker1999parint} demonstrated that
+localized peaks or singularities create deeply unbalanced refinement trees where static partitioning stalls most cores.
+Following this insight, PARINT relies on dynamic work distribution with controlled task granularity, which directly motivates
+our progression from static block/cyclic partitioning to a \textbf{Master--Worker with Local Budget $B$} in Section~\ref{subsec:pcam_mpi}.
+
+To structure our parallelization systematically, we adopt \textbf{Foster's PCAM methodology} (\textit{Partitioning, Communication, Agglomeration, Mapping})~\cite{foster1995designing} together with standard HPC parallel design principles~\cite{pacheco2011introduction}.
+
+Modern clusters consist of multi-core shared-memory nodes connected by a network, so we implement and compare all three canonical models:
+\begin{itemize}
+	\item \textbf{Pure MPI}~\cite{mpi31}: distributed-memory message passing scaling across nodes via collectives
+	(\texttt{MPI\_Reduce}) and point-to-point Master--Worker messaging.
+	\item \textbf{Pure OpenMP}~\cite{openmp50}: shared-memory multithreading within one node, eliminating serialization overhead and offering
+	runtime dynamic scheduling (\texttt{schedule(runtime)}).
+	\item \textbf{Hybrid MPI+OpenMP}: matches cluster hardware directly ($R$ ranks across nodes $\times$ $T$ threads per node),
+	cutting MPI process count and reduction-tree depth at the cost of explicit thread-safety (\texttt{MPI\_THREAD\_FUNNELED}) and core pinning.
+\end{itemize}
+
+The following subsections detail each of these three parallel architectures in turn.
 
 \subsection{Distributed-Memory Design: PCAM for Pure MPI}
 \label{subsec:pcam_mpi}
