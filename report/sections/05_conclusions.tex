@@ -1,11 +1,30 @@
 \section{Conclusions and Future Work}
 \label{sec:conclusions}
 
-% TODO (~0.75--1 page):
-% - Concise summary of main quantitative results and practical guidelines for choosing
-%   Pure OpenMP, Pure MPI, Hybrid MPI+OpenMP, cyclic partitioning, or Master--Worker with Local Budget.
-% - Future work:
-%   1. Hybrid Master--Worker (multithreaded OpenMP workers per MPI rank).
-%   2. Explicit SIMD / AVX-512 vectorization of Gauss--Legendre evaluation kernels.
-%   3. Heterogeneity-aware weighted domain partitioning across mixed cluster nodes.
-%   4. Comparative benchmark against mature numerical libraries (e.g., GSL / QUADPACK).
+\subsection{Summary of Findings and Practical Guidelines}
+\label{subsec:conclusions_summary}
+
+In this project, we designed, implemented from scratch in standard C11, and systematically benchmarked parallel Gauss--Legendre numerical integration across four paradigms---Sequential, Pure MPI, Pure OpenMP, and Hybrid MPI+OpenMP---spanning uniform 1D composite, flattened 3D tensor-product, and deep-tree adaptive 1D workloads.
+Quantitative profiling of the verified serial baseline established that Phase~1 node and weight generation (\texttt{gauss\_rule\_init}) consumes only $6.0\text{--}9.4\,\mu\text{s}$ ($<0.0001\%$ of runtime), whereas Phase~2 evaluation accounts for $>99.9999\%$, providing a clear Amdahl's Law rationale for local Phase~1 replication and exclusive Phase~2 parallelization.
+Keeping the $128$-byte $n = 8$ quadrature rule permanently L1-resident makes the computation strongly compute-bound, while pairing Kahan compensated summation with strict IEEE-754 compilation (\texttt{-O3} without \texttt{-ffast-math}) preserves machine-precision accuracy ($\sim 10^{-16}$) across billions of evaluations at zero measurable runtime cost.
+
+Across $1{,}108$ automated cluster runs up to $64$ cores on UniTN \texttt{HPC3}, our experiments demonstrated:
+\begin{itemize}
+	\item \textbf{Near-linear compute scalability:} Single-node Pure OpenMP reaches $55\text{--}57\times$ speedup ($E = 85.6\text{--}89.1\%$ on Xeon Gold~6154); multi-node \texttt{scatter:excl} reaches $91.8\text{--}96.3\%$ (Pure MPI) and $96.5\text{--}101.2\%$ (Hybrid) relative efficiency from $P = 4$ to $P = 64$, with $4\times 16$ Hybrid outperforming $64\times 1$ Pure MPI by up to $13\%$.
+	\item \textbf{Billion-panel weak scaling:} Scaling \texttt{osc\_1d} at $20\text{M}$ panels/core up to $1.28$ billion panels sustains $97\text{--}100\%$ relative weak efficiency once hardware heterogeneity (\texttt{c06-n01}) is accounted for.
+	\item \textbf{Workload-matched load balancing:} On spatially imbalanced 1D peaks (\texttt{heavy\_peak\_1d}), static cyclic and dynamic scheduling reach $46.9\text{--}50.1\times$ versus $7.3\text{--}8.8\times$ for static block, while exposing why \texttt{guided} ($9.68\times$) and inter-rank block \texttt{hybrid\_fine} ($12.31\times$) fail. On deep-tree adaptive refinement, only our MPI Master--Worker with a tuned Local Budget ($B = 256$) splits subtrees across all workers, reaching $45.57\times$ ($6.1\times$ faster than static cyclic).
+	\item \textbf{Forensic awareness of cluster realities:} Explicitly tracking per-job CPU models, Intel all-core Turbo headroom, disjoint hybrid core pinning (\texttt{-bind-to core:\$T}), and Kahan accuracy ($12.5\times\text{--}84\times$ lower error than non-Kahan reductions) proved decisive in explaining real-world performance.
+\end{itemize}
+
+From these findings, we distill a concise selection guideline: use \textbf{coarse-grain Pure OpenMP} (\texttt{omp\_block}/\texttt{omp\_cyclic}) for single-node jobs, \textbf{coarse-grain Hybrid MPI+OpenMP} ($1$ rank/node $\times$ $T$ threads) for multi-node uniform or 1D-imbalanced grids, and \textbf{MPI Master--Worker with a tuned Local Budget} whenever deep, unpredictable adaptive refinement trees must be distributed across cores.
+
+\subsection{Future Work}
+\label{subsec:future_work}
+
+Four concrete extensions follow directly from the bottlenecks identified in Section~\ref{sec:performance}:
+\begin{enumerate}
+	\item \textbf{Hybrid Master--Worker with Multithreaded Workers:} Combining our inter-node Master--Worker protocol (Local Budget $B$) with intra-node OpenMP threads (or OpenMP tasking) would eliminate the dedicated-master core penalty at low rank counts and enable dynamic adaptive load balancing seamlessly across multi-node heterogeneous clusters.
+	\item \textbf{Explicit SIMD / AVX-512 Vectorization:} Refactoring \texttt{eval\_panel\_1d\_mid} and \texttt{eval\_cell\_3d} to evaluate batches of $4$ or $8$ panels simultaneously in Structure-of-Arrays (SoA) layout---paired with vectorized transcendental math libraries (e.g., Intel SVML or SLEEF)---would unlock full AVX2/AVX-512 FPU width on modern Skylake-SP cores.
+	\item \textbf{Heterogeneity-Aware Weighted Partitioning:} To eliminate the Haswell straggler bottleneck observed in multi-node \texttt{scatter:excl} allocations (\texttt{hpc3-c06-n01}), a brief warm-up micro-benchmark before Phase~2 could measure each rank's relative throughput and assign weighted static panel ranges proportional to actual core speed.
+	\item \textbf{External Library Benchmarking and Multi-Dimensional Adaptivity:} Benchmarking our from-scratch C11 kernels directly against mature numerical libraries (such as GNU Scientific Library / QUADPACK) would quantify absolute single-core efficiency against decades of production tuning, while extending the bounded Master--Worker scheme to 2D/3D adaptive octree integration and GPU offloading (CUDA or OpenMP \texttt{target}) would address even higher-dimensional workloads.
+\end{enumerate}

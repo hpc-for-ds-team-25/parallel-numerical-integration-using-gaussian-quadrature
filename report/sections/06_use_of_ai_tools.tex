@@ -1,28 +1,23 @@
 \section{Use of AI Tools}
 \label{sec:ai_tools}
 
-% MANDATORY (Lecture 23, Slide 16) (~0.5 page):
-% Explicitly and transparently declare which AI tools were used and for which tasks:
-% - e.g., code review/debugging support, PBS/Python automation scripts, LaTeX structure & editorial polishing.
-% - Clarify that algorithmic design, mathematical validation, cluster experiments, critical analysis,
-%   and final technical responsibility belong entirely to Team 25.
 AI tools were used throughout the project to augment development speed and improve topic (especially mathematics) understanding.
-The AI tool of choice is Google Gemini (Neon), and it has been used in the following ways.
+The AI tool of choice is Google Gemini, and it has been used in the following ways.
 
 \subsection{Mathematics}
 LLMs have been used to find references about the mathematical problem and get a brief explanation of the formula.
-Serial algorithm that implemented the formula is hand-made, and only checked by LLM for errors and improvements.
+The serial algorithm that implemented the formula is hand-made, and only checked by the LLM for errors and improvements.
 
 \subsection{Parallelization}
 LLMs have been used to check:
 \begin{itemize}
 \item Parallelization hypothesis confirmation or correction
-\item Code correction and debug
+\item Code correction and debugging
 \item Implementation of the adaptive 1D composite function
 \end{itemize}
 
-\subsection{Data analysis}
-For this purpose LLMs have been used to create the python plot script, and aggregate the benchmark data into tables.
+\subsection{Data Analysis}
+For this purpose LLMs have been used to create the Python plotting scripts and aggregate the benchmark data into summary tables.
 
-\subsection{Report writing}
-Finally, LLMs have been used to check spelling errors of the final report, and to generate tex mathematical sections.
+\subsection{Report Writing}
+Finally, LLMs have been used to check spelling and LaTeX syntax, prepare pseudocode blocks and \texttt{booktabs} tables, generate LaTeX mathematical formulations, and assist with drafting and polishing prose across Sections~\ref{sec:introduction}--\ref{sec:conclusions}. All generated text, figures, and numerical claims were reviewed and verified against the codebase and cluster logs; algorithmic design decisions, cluster experiments, validation, and final technical responsibility belong entirely to Team~25.

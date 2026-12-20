@@ -3,143 +3,314 @@
 
 \subsection{Experimental Methodology, Cluster Hardware, and Reproducibility}
 \label{subsec:experimental_setup}
-% Sources: docs/benchmarking/benchmark_observations.md & results/tables/summary_tables.md
-% TODO (~1 page):
-% - UniTN HPC3 shortCPUQ, MPICH/3.4.2-GCC-10.3.0, scripts/mpi_wrapper.sh (UCX_TLS=tcp,self,sm).
-% - Timing methodology (MPI_Barrier + MPI_Wtime + MPI_Reduce MPI_MAX; omp_get_wtime).
-% - Statistical rigor: 5 repeats per configuration (CV < 1%, 1,108 total runs, zero errors in .e* logs).
-% - DevOps pipeline: automated PBS sweeps -> CSV -> Python plotting/tables.
-% - Table 4: Cluster Hardware Heterogeneity Map (Gold 6154, Gold 6140M, Gold 5118, E5-2650 v3).
-% - PBS Job Script snippet (Lecture 23 Slide 14, updated to MPICH/3.4.2-GCC-10.3.0 & mpiexec).
 
-\subsection{Pure MPI Strong Scalability and Placement (\texttt{pack:excl} vs \texttt{scatter:excl})}
+All benchmarks were executed on the University of Trento \texttt{HPC3} cluster (\texttt{shortCPUQ} queue) using the course toolchain \texttt{MPICH/3.4.2-GCC-10.3.0}.
+Because multi-node jobs on \texttt{HPC3} require explicit UCX TCP transport binding over the routed Ethernet interface, every MPI invocation is launched through \texttt{scripts/mpi\_wrapper.sh}, which dynamically discovers the active non-loopback interface via \texttt{ip -4 route get} and exports \texttt{UCX\_TLS=tcp,self,sm} and \texttt{UCX\_NET\_DEVICES}.
+
+\paragraph{Timing Protocol, Statistical Rigor, and Automation.}
+We measure wall-clock compute time excluding CLI parsing and I/O: \texttt{gettimeofday()} in Serial, \texttt{omp\_get\_wtime()} in OpenMP, and \texttt{MPI\_Barrier} + \texttt{MPI\_Wtime()} + \texttt{MPI\_Reduce(..., MPI\_MAX, 0)} in MPI and Hybrid so every reported parallel runtime captures the slowest rank.
+Because all allocations request exclusive nodes (\texttt{:excl}), runtime variance is minimal ($\text{CV} < 1\%$); repeating each configuration $5$ times balances statistical confidence against queue walltime across the full campaign ($1{,}108$ logged runs across \texttt{results/*.csv}, zero errors in PBS \texttt{.e*} logs).
+All tables report $\text{mean} \pm \text{std}$, and all plots include error bars alongside ideal scaling curves and the $70\%$ efficiency threshold.
+A fully automated DevOps pipeline drives reproducibility: PBS sweep scripts (\texttt{scripts/01\_*.sh}--\texttt{07\_*.sh}) produce standardized CSV logs that are ingested directly by \texttt{scripts/plot\_benchmarks.py} and \texttt{scripts/plot\_problem\_and\_validation.py}.
+
+\paragraph{Cluster Hardware Heterogeneity.}
+Inspecting \texttt{lscpu} output from every PBS job log revealed that \texttt{shortCPUQ} spans \textbf{four distinct Intel Xeon CPU models} across two microarchitectures (Skylake-SP and Haswell-EP), summarized in Table~\ref{tab:cluster_hw}. Tracking exact node assignments proved essential for diagnosing both multi-node stragglers and single-node Turbo scaling gaps. Listing~\ref{lst:pbs_script} shows a representative PBS job script (\texttt{scripts/05\_strong\_hybrid.sh}) documenting our exclusive placement, module stack, and disjoint core-binding flags.
+
+\begin{table}[H]
+  \centering
+  \caption{Hardware heterogeneity map of \texttt{HPC3} \texttt{shortCPUQ} nodes allocated across our benchmark suite (extracted from job \texttt{lscpu} logs in \texttt{execution\_outputs/*.o*}).}
+  \label{tab:cluster_hw}
+  \scriptsize
+  \setlength{\tabcolsep}{3.8pt}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}l l c c >{\raggedright\arraybackslash}p{4.3cm}@{}}
+    \toprule
+    \textbf{CPU Model (Arch.)} & \textbf{Cores (Sock.\,$\times$\,Core)} & \textbf{Base / 1-Core Turbo} & \textbf{L3 Cache} & \textbf{Allocated Nodes \& Experiments} \\
+    \midrule
+    Xeon Gold 6154 (Skylake-SP) & $72$ ($4\times 18$) & $3.00 / 3.70$\,GHz & $99$\,MiB & \texttt{c07-n06}: \texttt{04\_strong\_omp}, \texttt{05\_hybrid}, \texttt{06\_weak} \\
+    Xeon Gold 6140M (Skylake-SP)& $72$ ($4\times 18$) & $2.30 / 3.70$\,GHz & $99$\,MiB & \texttt{c07-n07/n10}, \texttt{c05-n03/n04}: \texttt{02\_mpi\_pack}, \texttt{05}, \texttt{06}, \texttt{07\_lb} \\
+    Xeon Gold 5118 (Skylake-SP) & $48$ ($4\times 12$) & $2.30 / 3.20$\,GHz & $66$\,MiB & \texttt{c03-n22/n25/n26}: \texttt{03\_mpi\_scatter} \\
+    Xeon E5-2650 v3 (Haswell-EP)& $20$ ($2\times 10$) & $2.30 / 3.00$\,GHz & $50$\,MiB & \texttt{c06-n01}: \texttt{01\_serial}, \texttt{03\_scatter}, \texttt{05\_hybrid}, \texttt{06\_weak} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{lstlisting}[language=bash, caption={Excerpt of our multi-node Hybrid PBS script (\texttt{scripts/05\_strong\_hybrid.sh}) using \texttt{MPICH/3.4.2-GCC-10.3.0}, exclusive scatter placement, \texttt{mpi\_wrapper.sh}, and disjoint core binding.}, label={lst:pbs_script}]
+#PBS -N strong_hybrid
+#PBS -q shortCPUQ
+#PBS -l walltime=01:30:00
+#PBS -l select=4:ncpus=16:mpiprocs=16:mem=8gb
+#PBS -l place=scatter:excl
+
+cd "$PBS_O_WORKDIR"
+module load MPICH/3.4.2-GCC-10.3.0
+export OMP_PLACES=cores
+export OMP_PROC_BIND=close
+
+for R in 4 8 16 32 64; do
+    T=$((64 / R));  PPN=$((R / 4))
+    OMP_NUM_THREADS="$T" mpiexec -n "$R" -ppn "$PPN" -bind-to "core:$T" \
+        ./scripts/mpi_wrapper.sh ./bin/quad_hybrid --mode 3d --func heavy_3d \
+        --panels 160 --repeats 5 --order 8 --no-header --strategy block \
+        >> results/hybrid_splits_p64.csv
+done
+\end{lstlisting}
+
+\subsection{Pure MPI Strong Scalability and Placement (\texttt{pack:excl} vs.\ \texttt{scatter:excl})}
 \label{subsec:strong_mpi}
-% TODO (~1.25 pages):
-% - Single-node pack:excl on hpc3-c07-n07 (Gold 6140M @ 2.30 GHz -> 42--43x, E = 66--68%, P=8->16 Turbo step).
-% - Multi-node scatter:excl on 4 nodes (E_rel(4->64) = 91.8--96.3%; straggler diagnosis on hpc3-c06-n01).
-% - Table 5: pack:excl vs scatter:excl side-by-side comparison.
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{01_strong_mpi_pack.png}
-%   \caption{Pure MPI single-node strong scaling (\texttt{place=pack:excl}, \texttt{hpc3-c07-n07}, Xeon Gold 6140M).}
-%   \label{fig:strong_mpi_pack}
-% \end{figure}
+\paragraph{Single-Node \texttt{place=pack:excl}.}
+Figure~\ref{fig:strong_mpi_pack} shows Pure MPI (\texttt{mpi\_block}) strong scaling from $P = 1$ to $P = 64$ on a single exclusive $72$-core Skylake-SP node (\texttt{hpc3-c07-n07}, Xeon Gold~6140M).
+All four datasets scale smoothly with near-identical curves: at $P = 64$, \texttt{3D Small} drops from $45.502\text{ s}$ to $1.080\text{ s}$ ($42.14\times$, $E = 65.8\%$), \texttt{3D Medium} from $96.228\text{ s}$ to $2.217\text{ s}$ ($43.41\times$, $E = 67.8\%$), \texttt{3D Large} from $189.921\text{ s}$ to $4.422\text{ s}$ ($42.95\times$, $E = 67.1\%$), and \texttt{1D osc\_1d} from $71.203\text{ s}$ to $1.706\text{ s}$ ($41.73\times$, $E = 65.2\%$).
+Crucially, efficiency remains high ($88\text{--}93\%$) up to $P = 8$, experiences a sharp step down between $P = 8$ and $P = 16$ (e.g., $90.5\% \to 72.8\%$ on \texttt{3D Large}), and then doubles nearly linearly from $P = 16 \to 32 \to 64$ ($16.306 \to 8.345 \to 4.422\text{ s}$).
+This step is the signature of \textbf{Intel all-core Turbo throttling} on Xeon Gold~6140M: single-core runs execute at $3.70$\,GHz Turbo, whereas activating $\ge 16$ AVX/FPU-heavy cores drops clock frequency toward the $2.30$\,GHz base ($\sim 2.5\text{--}2.6$\,GHz all-core, or $\sim 70\%$ of 1-core Turbo).
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{02_strong_mpi_scatter.png}
-%   \caption{Pure MPI multi-node strong scaling across 4 nodes (\texttt{place=scatter:excl}, relative speedup/efficiency from $P=4$ to $P=64$).}
-%   \label{fig:strong_mpi_scatter}
-% \end{figure}
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{01_strong_mpi_pack.png}
+  \caption{Pure MPI single-node strong scaling (\texttt{place=pack:excl}, \texttt{hpc3-c07-n07}, Xeon Gold~6140M, $P = 1 \dots 64$). The efficiency step at $P = 8 \to 16$ reflects all-core Turbo frequency reduction.}
+  \label{fig:strong_mpi_pack}
+\end{figure}
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{04_pack_vs_scatter.png}
-%   \caption{Placement comparison (\texttt{pack:excl} vs \texttt{scatter:excl}): absolute runtime and relative scaling stability.}
-%   \label{fig:pack_vs_scatter}
-% \end{figure}
+\paragraph{Multi-Node \texttt{place=scatter:excl} and Straggler Diagnosis.}
+Spreading Pure MPI across $4$ exclusive nodes ($P = 4 \dots 64$, up to $16$ ranks/node) allocated three Xeon Gold~5118 nodes (\texttt{c03-n22/n25/n26}) and one older Haswell-EP node (\texttt{hpc3-c06-n01}).
+Comparing $P = 4$ ($19.929\text{ s}$ on \texttt{3D Small}) directly against the serial baseline measured on head node \texttt{c03-n25} ($52.42\text{ s}$) would yield a misleading apparent efficiency of $65.7\%$.
+However, doubling from $P = 4$ to $P = 8$ halves runtime from $19.929\text{ s}$ to $9.721\text{ s}$ ($2.05\times$ relative speedup): because static partitioning assigns equal work to all four nodes and timing uses \texttt{MPI\_MAX}, global wall-clock time is dictated by the \textbf{slowest node (\texttt{c06-n01})}, whose equivalent serial time is $\sim 4 \times 19.93 \approx 79.7\text{ s}$.
+Evaluating \textbf{relative scaling from $P = 4$ to $P = 64$} (Figure~\ref{fig:strong_mpi_scatter}) isolates true parallel efficiency from hardware heterogeneity, achieving \textbf{$91.8\%\text{--}96.3\%$ efficiency} across all four datasets (\texttt{3D Small}: $61.62\times / 96.3\%$; \texttt{3D Medium}: $60.31\times / 94.2\%$; \texttt{3D Large}: $60.04\times / 93.8\%$; \texttt{1D osc\_1d}: $58.77\times / 91.8\%$).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{02_strong_mpi_scatter.png}
+  \caption{Pure MPI multi-node strong scaling across $4$ exclusive nodes (\texttt{place=scatter:excl}), showing relative speedup and efficiency from $P = 4$ to $P = 64$ ($91.8\text{--}96.3\%$).}
+  \label{fig:strong_mpi_scatter}
+\end{figure}
+
+\paragraph{Placement Comparison (\texttt{pack:excl} vs.\ \texttt{scatter:excl}).}
+Table~\ref{tab:pack_vs_scatter} and Figure~\ref{fig:pack_vs_scatter} compare both placement policies directly across $P = 4 \dots 64$.
+While \texttt{pack:excl} wins in absolute wall-clock time because it avoids the slower Haswell straggler (\texttt{c06-n01}), its relative efficiency from $P = 4 \to 64$ drops to $72.0\text{--}74.6\%$ due to full-node Turbo saturation.
+Conversely, \texttt{scatter:excl} activates at most $16$ cores per node, preserving higher per-core Turbo headroom and sustaining $93.8\text{--}96.3\%$ relative efficiency while proving that inter-node TCP/UCX latency for our single 8-byte \texttt{MPI\_Reduce} is completely negligible.
+
+\begin{table}[H]
+  \centering
+  \caption{Side-by-side Pure MPI placement comparison (\texttt{place=pack:excl} on \texttt{c07-n07} vs.\ \texttt{place=scatter:excl} across $4$ nodes) for 3D workloads from $P = 4$ to $P = 64$, with relative efficiency normalized to $P = 4$.}
+  \label{tab:pack_vs_scatter}
+  \footnotesize
+  \setlength{\tabcolsep}{4.5pt}
+  \renewcommand{\arraystretch}{1.12}
+  \begin{tabular}{@{}l r r r r r@{}}
+    \toprule
+    \textbf{Dataset} & \textbf{$P$} & \textbf{Pack Time (s)} & \textbf{Scatter Time (s)} & \textbf{Pack Rel.\ Eff.} & \textbf{Scatter Rel.\ Eff.} \\
+    \midrule
+    \texttt{3D Small} ($M=126$)  & $4$  & $12.727 \pm 0.0430$ & $19.929 \pm 0.0012$ & $100.0\%$ & $100.0\%$ \\
+                                 & $16$ & $4.037 \pm 0.0251$  & $4.954 \pm 0.0020$  & $78.8\%$  & $100.6\%$ \\
+                                 & $64$ & $1.080 \pm 0.0156$  & $1.294 \pm 0.0002$  & $73.7\%$  & $96.3\%$  \\
+    \midrule
+    \texttt{3D Medium} ($M=160$) & $4$  & $26.440 \pm 0.1088$ & $39.532 \pm 0.0021$ & $100.0\%$ & $100.0\%$ \\
+                                 & $16$ & $8.487 \pm 0.0548$  & $10.148 \pm 0.0001$ & $77.9\%$  & $97.4\%$  \\
+                                 & $64$ & $2.217 \pm 0.0199$  & $2.622 \pm 0.0005$  & $74.6\%$  & $94.2\%$  \\
+    \midrule
+    \texttt{3D Large} ($M=200$)  & $4$  & $50.936 \pm 0.0731$ & $77.166 \pm 0.0121$ & $100.0\%$ & $100.0\%$ \\
+                                 & $16$ & $16.306 \pm 0.0937$ & $20.919 \pm 0.0004$ & $78.1\%$  & $92.2\%$  \\
+                                 & $64$ & $4.422 \pm 0.0366$  & $5.141 \pm 0.0002$  & $72.0\%$  & $93.8\%$  \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{04_pack_vs_scatter.png}
+  \caption{Pure MPI placement comparison (\texttt{pack:excl} vs.\ \texttt{scatter:excl}): absolute execution time (left) and relative scaling efficiency from $P = 4$ to $P = 64$ (right).}
+  \label{fig:pack_vs_scatter}
+\end{figure}
 
 \subsection{Single-Node Pure OpenMP Scaling, Scheduling, and Kahan Accuracy}
 \label{subsec:strong_omp}
-% TODO (~1 page, Lecture 23 Slide 9):
-% - Single-node pack:excl on hpc3-c07-n06 (Gold 6154 @ 3.00 GHz -> 55--57x, E = 85.6--89.1%).
-% - Forensic explanation of 88% (OpenMP, Gold 6154) vs 67% (MPI pack, Gold 6140M): same 3.70 GHz 1-core Turbo
-%   (45.5 s at P=1), different all-core Turbo headroom (3.00 GHz vs 2.30 GHz base).
-% - Scheduling comparison on 3D Medium (dynamic,256 & guided,64 ~5% faster than static).
-% - Kahan accuracy proof on osc_1d at P=64: 3.64e-16 (omp_block) vs 4.53e-15 (omp_fine, 12.5x worse at equal runtime).
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{03_strong_omp_pack.png}
-%   \caption{Pure OpenMP single-node strong scaling (\texttt{place=pack:excl}, \texttt{hpc3-c07-n06}, Xeon Gold 6154).}
-%   \label{fig:strong_omp_pack}
-% \end{figure}
+\paragraph{Single-Node Scalability and Turbo Headroom Analysis.}
+Figure~\ref{fig:strong_omp_pack} reports Pure OpenMP (\texttt{omp\_block}) scaling from $T = 1$ to $T = 64$ on exclusive node \texttt{hpc3-c07-n06} (Xeon Gold~6154).
+Across all four workloads, OpenMP sustains well above the $70\%$ efficiency threshold up to $64$ cores: \texttt{3D Small} achieves $55.00\times$ ($45.444 \to 0.826\text{ s}$, $E = 85.9\%$), \texttt{3D Medium} $54.79\times$ ($92.987 \to 1.697\text{ s}$, $E = 85.6\%$), \texttt{3D Large} $56.15\times$ ($185.572 \to 3.305\text{ s}$, $E = 87.7\%$), and \texttt{1D osc\_1d} $57.02\times$ ($74.510 \to 1.307\text{ s}$, $E = 89.1\%$).
+Notice why OpenMP on \texttt{c07-n06} reaches $\sim 88\%$ efficiency at $P = 64$ while Pure MPI \texttt{pack:excl} on \texttt{c07-n07} reached $\sim 67\%$: both nodes are $72$-core Skylake-SP servers with identical \textbf{$3.70$\,GHz 1-core Turbo} (giving virtually identical $P = 1$ runtimes: $45.44\text{ s}$ vs.\ $45.50\text{ s}$), but Xeon Gold~6154 has a \textbf{$3.00$\,GHz base clock} ($\sim 3.2$\,GHz all-core Turbo, retaining $\sim 87\%$ of single-core speed), whereas Xeon Gold~6140M has a \textbf{$2.30$\,GHz base clock} ($\sim 2.5\text{--}2.6$\,GHz all-core, retaining $\sim 70\%$). Thus the $20$-percentage-point gap is driven by CPU all-core Turbo headroom rather than MPI overhead.
+On \texttt{1D osc\_1d}, slight superlinear efficiency ($104.6\%$) at $T = 2 \dots 8$ arises from slight $T = 1$ frequency/thermal variance relative to multi-core runs on \texttt{c07-n06}.
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{05_omp_schedules_and_kahan.png}
-%   \caption{OpenMP \texttt{schedule(runtime)} comparison on \texttt{3D Medium} and Kahan summation accuracy on \texttt{osc\_1d}.}
-%   \label{fig:omp_sched_kahan}
-% \end{figure}
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{03_strong_omp_pack.png}
+  \caption{Pure OpenMP single-node strong scaling (\texttt{omp\_block}, \texttt{place=pack:excl}, \texttt{hpc3-c07-n06}, Xeon Gold~6154, $T = 1 \dots 64$), achieving $55\text{--}57\times$ speedup ($E = 85.6\text{--}89.1\%$).}
+  \label{fig:strong_omp_pack}
+\end{figure}
+
+\paragraph{OpenMP Scheduling and Empirical Kahan Proof.}
+Table~\ref{tab:omp_sched} and Figure~\ref{fig:omp_sched_kahan} compare OpenMP scheduling policies on \texttt{3D Medium} and quantify the numerical cost of omitting Kahan summation on \texttt{osc\_1d}.
+On \texttt{3D Medium} at $T = 64$, \texttt{omp\_fine} with \texttt{dynamic,256} ($1.644\text{ s}$) and \texttt{guided,64} ($1.640\text{ s}$) outperform \texttt{omp\_fine (static)} ($1.730\text{ s}$) by $\sim 5\%$ by absorbing minor per-core clock jitter.
+However, on \texttt{osc\_1d} ($M = 250\text{M}$, $T = 64$), \texttt{omp\_block} (per-thread Kahan) runs in $1.307\text{ s}$ with max absolute error $3.64 \times 10^{-16}$, whereas \texttt{omp\_fine} (plain \texttt{reduction(+:total)}) runs in essentially identical time ($1.293\text{ s}$) yet suffers max error \textbf{$4.53 \times 10^{-15}$ ($12.5\times$ worse)}---directly proving that Kahan compensation protects machine-precision accuracy at zero measurable runtime cost.
+
+\begin{table}[H]
+  \centering
+  \caption{OpenMP \texttt{schedule(runtime)} comparison on \texttt{3D Medium} ($M = 160$, \texttt{hpc3-c07-n06}) across $T \in \{16, 32, 64\}$.}
+  \label{tab:omp_sched}
+  \footnotesize
+  \setlength{\tabcolsep}{5pt}
+  \renewcommand{\arraystretch}{1.12}
+  \begin{tabular}{@{}l r r r r@{}}
+    \toprule
+    \textbf{Strategy / Schedule} & \textbf{$T=16$ Time (s)} & \textbf{$T=32$ Time (s)} & \textbf{$T=64$ Time (s)} & \textbf{Max Abs.\ Err.} \\
+    \midrule
+    \texttt{omp\_block} (Kahan)          & $6.822 \pm 0.0308$ & $3.394 \pm 0.0164$ & $1.697 \pm 0.0014$ & $1.32 \times 10^{-16}$ \\
+    \texttt{omp\_fine (static)}          & $7.001 \pm 0.0198$ & $3.470 \pm 0.0108$ & $1.730 \pm 0.0066$ & $1.39 \times 10^{-16}$ \\
+    \texttt{omp\_fine (dynamic,256)}     & $6.716 \pm 0.0325$ & $3.295 \pm 0.0150$ & $1.644 \pm 0.0124$ & $2.15 \times 10^{-16}$ \\
+    \texttt{omp\_fine (guided,64)}       & $6.714 \pm 0.0293$ & $3.294 \pm 0.0074$ & $1.640 \pm 0.0113$ & $2.15 \times 10^{-16}$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{05_omp_schedules_and_kahan.png}
+  \caption{OpenMP \texttt{schedule(runtime)} comparison on \texttt{3D Medium} (left) and empirical Kahan summation accuracy comparison on \texttt{osc\_1d} ($M = 250\text{M}$, right: $12.5\times$ lower error at equal runtime).}
+  \label{fig:omp_sched_kahan}
+\end{figure}
 
 \subsection{Hybrid MPI + OpenMP Scaling, Topology Splits, and Pinning}
 \label{subsec:strong_hybrid}
-% TODO (~1 page):
-% - 4xT strong scaling across 4 nodes (E_rel(4->64) = 96.5--101.2%).
-% - Split comparison R x T at P=64: 4x16 beats 64x1 by up to 13% on osc_1d (6% on 3D Medium, 3% on 3D Large).
-% - Case study: pinning collision with -ppn > 1 resolved via -bind-to core:T (0.574 s -> 0.285 s on 4x4).
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{06_strong_hybrid.png}
-%   \caption{Hybrid MPI+OpenMP strong scaling ($4 \times T$ across 4 nodes, \texttt{place=scatter:excl}).}
-%   \label{fig:strong_hybrid}
-% \end{figure}
+\paragraph{Multi-Node $4 \times T$ Strong Scaling.}
+Figure~\ref{fig:strong_hybrid} presents Hybrid MPI+OpenMP (\texttt{hybrid\_block}) strong scaling across $4$ exclusive nodes (\texttt{place=scatter:excl}, $R = 4$ ranks $\times$ $T \in \{1, 2, 4, 8, 16\}$ threads/rank, $P = 4 \dots 64$).
+Relative to the $4 \times 1$ multi-node baseline (again normalizing out the \texttt{c06-n01} straggler present in the $4$-node allocation), hybrid scaling is virtually ideal across every dataset: \texttt{3D Small} reaches $62.61\times$ ($19.334 \to 1.235\text{ s}$, $E_{\text{rel}} = 97.8\%$), \texttt{3D Medium} $64.77\times$ ($41.154 \to 2.541\text{ s}$, $E_{\text{rel}} = 101.2\%$), \texttt{3D Large} $63.60\times$ ($78.725 \to 4.951\text{ s}$, $E_{\text{rel}} = 99.4\%$), and \texttt{1D osc\_1d} $61.76\times$ ($30.658 \to 1.985\text{ s}$, $E_{\text{rel}} = 96.5\%$).
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{07_hybrid_splits_p64.png}
-%   \caption{Hybrid topology split comparison ($R \times T$ at fixed $P=64$ across 4 nodes).}
-%   \label{fig:hybrid_splits}
-% \end{figure}
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{06_strong_hybrid.png}
+  \caption{Hybrid MPI+OpenMP strong scaling ($4$ ranks $\times$ $T$ threads across $4$ \texttt{scatter:excl} nodes), achieving $96.5\text{--}101.2\%$ relative efficiency from $P = 4$ to $P = 64$.}
+  \label{fig:strong_hybrid}
+\end{figure}
+
+\paragraph{Topology Split Sweep ($R \times T$ at Fixed $P = 64$) and Pinning Collision Case Study.}
+Table~\ref{tab:hybrid_splits} and Figure~\ref{fig:hybrid_splits} compare all five rank-to-thread splits ($4\times 16$, $8\times 8$, $16\times 4$, $32\times 2$, $64\times 1$) at fixed $P = 64$ across $4$ nodes.
+Running \textbf{one MPI rank per node with $16$ OpenMP threads ($4\times 16$)} outperforms the $64\times 1$ Pure-MPI-equivalent layout on every dataset: $\sim 6\%$ faster on \texttt{3D Medium} ($2.541\text{ s}$ vs.\ $2.691\text{ s}$), $\sim 3\%$ faster on \texttt{3D Large} ($4.951\text{ s}$ vs.\ $5.084\text{ s}$), and \textbf{$\sim 13\%$ faster on \texttt{1D osc\_1d}} ($1.940\text{ s}$ vs.\ $2.195\text{ s}$), benefiting from fewer OS processes, reduced MPI runtime overhead, and a shallower $4$-rank reduction tree.
+
+During development of these multi-rank-per-node (\texttt{-ppn > 1}) sweeps, an initial diagnostic test on $4\times 4$ exhibited a $2.0\times$ slowdown ($0.574\text{ s}$ vs.\ $0.285\text{ s}$): without process-level core binding, \texttt{OMP\_PROC\_BIND=close} caused every rank on a node to pin its threads onto the \emph{same} first $T$ physical cores. Adding \texttt{mpiexec -bind-to "core:\$T"} (Listing~\ref{lst:pbs_script}) isolated each rank onto disjoint cores and eliminated the collision completely.
+
+\begin{table}[H]
+  \centering
+  \caption{Hybrid topology split comparison ($R\text{ ranks} \times T\text{ threads} = 64$ cores across $4$ \texttt{scatter:excl} nodes), showing runtime (s) as $\text{mean} \pm \text{std}$.}
+  \label{tab:hybrid_splits}
+  \scriptsize
+  \setlength{\tabcolsep}{4.2pt}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}l r r r r r@{}}
+    \toprule
+    \textbf{Dataset} & \textbf{$4\times 16$} & \textbf{$8\times 8$} & \textbf{$16\times 4$} & \textbf{$32\times 2$} & \textbf{$64\times 1$} \\
+    \midrule
+    \texttt{3D Medium} ($M=160$) & $\mathbf{2.541 \pm 0.0002}$ & $2.542 \pm 0.0004$ & $2.558 \pm 0.0002$ & $2.593 \pm 0.0005$ & $2.691 \pm 0.0003$ \\
+    \texttt{3D Large} ($M=200$)  & $\mathbf{4.951 \pm 0.0006}$ & $5.004 \pm 0.0009$ & $\mathbf{4.951 \pm 0.0005}$ & $5.194 \pm 0.0002$ & $5.084 \pm 0.0005$ \\
+    \texttt{1D osc\_1d} ($250\text{M}$) & $1.940 \pm 0.0005$ & $2.139 \pm 0.0001$ & $2.097 \pm 0.0387$ & $\mathbf{1.929 \pm 0.0025}$ & $2.195 \pm 0.0003$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{07_hybrid_splits_p64.png}
+  \caption{Hybrid topology split comparison ($R \times T$ at fixed $P = 64$ across $4$ nodes), demonstrating that $4 \times 16$ outperforms $64 \times 1$ by $3\text{--}13\%$ across all three workloads.}
+  \label{fig:hybrid_splits}
+\end{figure}
 
 \subsection{Cross-Paradigm Comparison}
 \label{subsec:paradigm_comparison}
-% TODO (~0.5 page):
-% - Direct comparison of Pure MPI, Pure OpenMP, and Hybrid MPI+OpenMP and practical selection guidelines.
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{08_paradigm_comparison.png}
-%   \caption{Cross-paradigm comparison across Pure MPI, Pure OpenMP, and Hybrid MPI+OpenMP.}
-%   \label{fig:paradigm_comparison}
-% \end{figure}
+Figure~\ref{fig:paradigm_comparison} brings Pure MPI (\texttt{pack} and \texttt{scatter}), Pure OpenMP (\texttt{pack}), and Hybrid MPI+OpenMP (\texttt{scatter}) together at $P = 64$.
+Three clear practical guidelines emerge:
+\begin{enumerate}
+	\item \textbf{Single-node workloads ($P \le 64$):} Pure OpenMP coarse-grain (\texttt{omp\_block}/\texttt{omp\_cyclic}) is the simplest and fastest choice, achieving $55\text{--}57\times$ speedup with zero message passing and full Kahan precision.
+	\item \textbf{Multi-node uniform workloads:} Hybrid MPI+OpenMP with $1$ rank per node ($4\times 16$) is the top multi-node performer, matching or beating Pure MPI \texttt{scatter} by up to $13\%$ while achieving $96.5\text{--}101.2\%$ relative scaling efficiency.
+	\item \textbf{Multi-node deep adaptive workloads:} Pure MPI Master--Worker with Local Budget ($B = 256$) is indispensable when irregular refinement trees must be split dynamically across nodes (Section~\ref{subsec:load_balancing}).
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{08_paradigm_comparison.png}
+  \caption{Cross-paradigm performance and efficiency comparison across Pure MPI (\texttt{pack} and \texttt{scatter}), Pure OpenMP, and Hybrid MPI+OpenMP.}
+  \label{fig:paradigm_comparison}
+\end{figure}
 
 \subsection{Weak Scalability}
 \label{subsec:weak_scaling}
-% TODO (~0.75 page, Lecture 23 Slide 12):
-% - osc_1d at 20M panels/core up to 1.28B panels.
-% - P=1,2 on Gold 6140M (5.70 s); P=4..64 flat at 9.81--10.09 s (99.8% match with 9.792 s serial runtime
-%   of straggler hpc3-c06-n01; E_rel(4->64) = 97--100%).
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{09_weak_scaling.png}
-%   \caption{Weak scaling of \texttt{osc\_1d} (20M panels/core up to 1.28 billion panels on 4 nodes).}
-%   \label{fig:weak_scaling}
-% \end{figure}
+Figure~\ref{fig:weak_scaling} evaluates weak scaling on \texttt{osc\_1d} ($n = 8$), keeping workload constant at \textbf{$20\text{M}$ panels per core} while scaling proportionally from $P = 1$ ($20\text{M}$ panels) to $P = 64$ (\textbf{$1.28$ billion panels}) across $4$ \texttt{scatter:excl} nodes.
+At $P = 1$ and $P = 2$, execution remains confined to fast Skylake-SP nodes, yielding flat runtimes of $5.700\text{ s}$ (\texttt{mpi\_block}) and $5.732\text{--}5.845\text{ s}$ (\texttt{hybrid\_block}) with $98\text{--}100\%$ weak efficiency.
+At $P = 4$, the slower Haswell node (\texttt{hpc3-c06-n01}) enters the allocation, shifting execution time upward to \textbf{$9.811\text{ s}$} for \texttt{hybrid\_block}---a \textbf{$99.8\%$ quantitative match} with \texttt{c06-n01}'s independent serial runtime of $9.792\text{ s}$ recorded in Table~\ref{tab:serial_profiling}.
+From $P = 4$ ($80\text{M}$ panels) all the way to $P = 64$ ($1.28\text{B}$ panels), execution time stays remarkably flat: \texttt{hybrid\_block} moves from $9.811\text{ s}$ to $10.092\text{ s}$ (\textbf{$97.2\%$ relative weak efficiency}) and \texttt{mpi\_block} from $10.357\text{ s}$ to $10.027\text{ s}$ (\textbf{$\approx 100\%$ relative weak efficiency}), while Kahan summation preserves max absolute error at $\le 4.82 \times 10^{-16}$ across $1.28 \times 10^9$ panels.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{09_weak_scaling.png}
+  \caption{Weak scaling of \texttt{osc\_1d} ($20\text{M}$ panels/core up to $1.28$ billion panels on $4$ \texttt{scatter:excl} nodes). The $P = 2 \to 4$ step marks the entry of straggler \texttt{hpc3-c06-n01}, after which runtime stays flat ($97\text{--}100\%$ relative weak efficiency).}
+  \label{fig:weak_scaling}
+\end{figure}
 
 \subsection{Load Balancing on Irregular and Adaptive Workloads}
 \label{subsec:load_balancing}
-% TODO (~1.5 pages):
-% - Imbalanced 1D Composite (heavy_peak_1d, M=30M, T_s=42.94 s):
-%   block saturates at 7.3--8.8x vs cyclic / omp dynamic at 46.9--50.1x;
-%   guided,64 fails (9.68x); hybrid_fine limited by inter-rank block (12.31x);
-%   Kahan error ~6e-16 vs ~5.6e-14 without Kahan (~80x gap).
-% - Deep-Tree Adaptive 1D (heavy_peak_1d, M=64, n=1, tol=1e-10, T_s=25.54 s):
-%   all static, OpenMP, Hybrid, and unbounded MW (B=1e6) stall at 7.3--9.3x;
-%   mpi_mw with Local Budget exhibits a textbook U-curve peaking at B=256 (45.57x, 6.1x faster than mpi_cyclic).
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{10_load_balancing_1d.png}
-%   \caption{Load balancing on imbalanced 1D composite integration (\texttt{heavy\_peak\_1d}, $M=30\text{M}$).}
-%   \label{fig:lb_1d}
-% \end{figure}
+To isolate algorithmic load balancing from multi-node CPU heterogeneity, both load-balancing experiments were executed on a single exclusive $72$-core node (\texttt{hpc3-c07-n10}, Xeon Gold~6140M, \texttt{place=pack:excl}).
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{11_load_balancing_adaptive.png}
-%   \caption{Load balancing on deep-tree adaptive 1D integration (\texttt{heavy\_peak\_1d}, $M=64$, $n=1$, $\tau=10^{-10}$) and Master-Worker Local Budget U-curve.}
-%   \label{fig:lb_adaptive}
-% \end{figure}
+\paragraph{Part A: Imbalanced 1D Composite (\texttt{heavy\_peak\_1d}, $M = 30\text{M}$, $n = 8$, $T_s = 42.94\text{ s}$).}
+Because \texttt{heavy\_peak\_1d} early-returns $0.0$ on $\sim 85\%$ of $[0, 1]$, Figure~\ref{fig:lb_1d} exposes dramatic divergence across partitioning strategies at $P = 64$:
+\begin{itemize}
+	\item \textbf{Static block fails:} \texttt{mpi\_block} ($7.34\times$, $5.853\text{ s}$), \texttt{omp\_block} ($8.83\times$, $4.861\text{ s}$), and \texttt{hybrid\_block} ($8.64\times$, $4.971\text{ s}$) stall because only $\sim 10$ of $64$ cores overlap $[0.05, 0.20]$.
+	\item \textbf{Cyclic and fine-grain dynamic excel:} \texttt{mpi\_cyclic} ($47.13\times$, $0.911\text{ s}$), \texttt{omp\_cyclic} ($46.86\times$, $0.916\text{ s}$), \texttt{hybrid\_cyclic} ($47.19\times$, $0.910\text{ s}$), and \texttt{omp\_fine (dynamic,1024)} ($50.11\times$, $0.857\text{ s}$) run \textbf{$5.5\text{--}6.5\times$ faster}.
+	\item \textbf{Two subtle failure modes:} \texttt{omp\_fine (guided,64)} collapses to \textbf{$9.68\times$} ($4.437\text{ s}$) because \texttt{guided} assigns its largest chunks at the start of the domain---precisely where the peaks cluster! Meanwhile, \texttt{hybrid\_fine (dynamic,1024)} stalls at \textbf{$12.31\times$} ($3.488\text{ s}$) because its inter-rank decomposition is \texttt{STRATEGY\_BLOCK}: only $1$ of $4$ ranks receives $[0, 0.25]$, proving that intra-node dynamic threads cannot repair inter-rank imbalance.
+	\item \textbf{Kahan accuracy gap ($\sim 80\times$):} All cyclic Kahan strategies preserve error at $4.44\text{--}6.66 \times 10^{-16}$, whereas non-Kahan \texttt{omp\_fine} and \texttt{hybrid\_fine} degrade to $1.30\text{--}5.62 \times 10^{-14}$ (up to $84\times$ worse).
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{10_load_balancing_1d.png}
+  \caption{Load balancing on imbalanced 1D composite integration (\texttt{heavy\_peak\_1d}, $M = 30\text{M}$, $T_s = 42.94\text{ s}$ on \texttt{hpc3-c07-n10}), comparing block, cyclic, and dynamic/guided scheduling at $P \in \{16, 64\}$.}
+  \label{fig:lb_1d}
+\end{figure}
+
+\paragraph{Part B: Deep-Tree Adaptive 1D (\texttt{heavy\_peak\_1d}, $M_0 = 64$, $n = 1$, $\tau = 10^{-10}$, $T_s = 25.54\text{ s}$).}
+When work is generated recursively inside only $\sim 10$ heavy seed panels, Figure~\ref{fig:lb_adaptive} and Table~\ref{tab:lb_summary} show that \emph{every} strategy operating only at initial-panel granularity---\texttt{mpi\_block/cyclic}, \texttt{omp\_block/cyclic/fine(dyn,1)}, \texttt{hybrid\_block/cyclic/fine(dyn,1)}, and unbounded \texttt{mpi\_mw} ($B = 10^6$)---stalls at \textbf{$7.32\times\text{--}9.27\times$} ($2.755\text{--}3.490\text{ s}$).
+By contrast, our \textbf{MPI Master--Worker with Local Budget $B$} splits deep subtrees dynamically across all $63$ workers and traces a textbook granularity U-curve at $P = 64$:
+$B = 16$ reaches $37.27\times$ ($0.685\text{ s}$, slight messaging overhead), $B = 64$ reaches $44.41\times$ ($0.575\text{ s}$), \textbf{$B = 256$ peaks at $45.57\times$ ($0.560\text{ s}$)}---\textbf{$6.1\times$ faster than \texttt{mpi\_cyclic} and $5.0\times$ faster than \texttt{omp\_fine (dynamic,1)}}---before unbounded $B = 10^6$ collapses back to $7.32\times$ ($3.490\text{ s}$).
+
+\begin{table}[H]
+  \centering
+  \caption{Deep-tree adaptive 1D load-balancing summary (\texttt{heavy\_peak\_1d}, $M_0 = 64$, $n = 1$, $\tau = 10^{-10}$, $T_s = 25.54\text{ s}$) at $P = 16$ and $P = 64$ on \texttt{hpc3-c07-n10}.}
+  \label{tab:lb_summary}
+  \footnotesize
+  \setlength{\tabcolsep}{4.8pt}
+  \renewcommand{\arraystretch}{1.12}
+  \begin{tabular}{@{}l r r r r r@{}}
+    \toprule
+    \textbf{Strategy} & \textbf{$P=16$ Time (s)} & \textbf{$P=16$ Speedup} & \textbf{$P=64$ Time (s)} & \textbf{$P=64$ Speedup} & \textbf{Max Abs.\ Err.} \\
+    \midrule
+    \texttt{mpi\_block} / \texttt{mpi\_cyclic}  & $13.007$ / $3.306$ & $1.96\times$ / $7.73\times$ & $3.416$ / $3.415$ & $7.48\times$ / $7.48\times$ & $1.71 \times 10^{-14}$ \\
+    \texttt{omp\_cyclic} / \texttt{omp\_fine(dyn,1)} & $2.870$ / $2.878$ & $8.90\times$ / $8.87\times$ & $2.869$ / $2.770$ & $8.90\times$ / $9.22\times$ & $1.73 \times 10^{-14}$ \\
+    \texttt{hybrid\_cyclic} / \texttt{hybrid\_fine} & $2.870$ / $2.861$ & $8.90\times$ / $8.93\times$ & $2.755$ / $2.803$ & $9.27\times$ / $9.11\times$ & $1.71 \times 10^{-14}$ \\
+    \midrule
+    \texttt{mpi\_mw} ($B = 16$)                 & $2.420 \pm 0.0022$ & $10.55\times$ & $0.685 \pm 0.0028$ & $37.27\times$ & $1.71 \times 10^{-14}$ \\
+    \texttt{mpi\_mw} ($B = 64$)                 & $2.410 \pm 0.0030$ & $10.60\times$ & $0.575 \pm 0.0005$ & $44.41\times$ & $1.71 \times 10^{-14}$ \\
+    \textbf{\texttt{mpi\_mw} ($B = 256$)}       & $\mathbf{2.328 \pm 0.0066}$ & $\mathbf{10.97\times}$ & $\mathbf{0.560 \pm 0.0031}$ & $\mathbf{45.57\times}$ & $1.71 \times 10^{-14}$ \\
+    \texttt{mpi\_mw} ($B = 10^6$, unbounded)    & $3.360 \pm 0.0144$ & $7.60\times$  & $3.490 \pm 0.0207$ & $7.32\times$  & $1.72 \times 10^{-14}$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{11_load_balancing_adaptive.png}
+  \caption{Load balancing on deep-tree adaptive 1D integration (\texttt{heavy\_peak\_1d}, $M_0 = 64$, $n = 1$, $\tau = 10^{-10}$, $T_s = 25.54\text{ s}$) and Master--Worker Local Budget U-curve peaking at $B = 256$ ($45.57\times$).}
+  \label{fig:lb_adaptive}
+\end{figure}
 
 \subsection{Critical Discussion and Key Takeaways}
 \label{subsec:critical_discussion}
-% TODO (~0.75 page):
-% Synthesize the 4 key forensic findings:
-% 1. Real hardware heterogeneity on shortCPUQ (straggler effect + all-core Turbo headroom).
-% 2. Hybrid thread pinning collision (-ppn > 1) and disjoint binding fix.
-% 3. Numerical accuracy vs dynamic scheduling trade-off (Kahan at zero overhead vs 12--80x error growth).
-% 4. Limits of static, guided, and hybrid_fine balancing, and necessity of Local Budget in adaptive Master--Worker.
+
+Synthesizing our $1{,}108$-run experimental campaign yields four core forensic takeaways:
+\begin{enumerate}
+	\item \textbf{Hardware heterogeneity and all-core Turbo dominate real-cluster scaling:} Naive speedup comparisons on heterogeneous clusters conflate CPU differences with parallel overhead. Logging \texttt{lscpu} per job cleanly explained both the $88\%$ (Gold~6154) vs.\ $67\%$ (Gold~6140M) single-node efficiency gap (identical $3.70$\,GHz 1-core Turbo, different $3.00$ vs.\ $2.30$\,GHz base clocks) and the multi-node \texttt{c06-n01} straggler step ($9.811\text{ s}$ weak-scaling plateau matching $9.792\text{ s}$ serial baseline to $99.8\%$).
+	\item \textbf{Hybrid thread pinning is critical for \texttt{-ppn > 1}:} Without disjoint process binding (\texttt{-bind-to core:\$T}), \texttt{OMP\_PROC\_BIND=close} causes multi-rank core collisions ($2.0\times$ loss); properly pinned, $4\times 16$ Hybrid outperforms $64\times 1$ Pure MPI by up to $13\%$.
+	\item \textbf{Kahan summation delivers $12.5\times\text{--}84\times$ better accuracy at zero runtime cost:} Omitting Kahan in fine-grain OpenMP/Hybrid reductions yields no speedup on uniform workloads while degrading accuracy from $\sim 10^{-16}$ to $\sim 10^{-15}\text{--}10^{-14}$ (and strictly forbids \texttt{-ffast-math}).
+	\item \textbf{Load balancing must match the level where imbalance occurs:} Static cyclic fixes spatially clustered 1D composite panels at zero communication cost (whereas \texttt{guided} fails on front-loaded peaks and \texttt{hybrid\_fine} fails when MPI ranks are block-imbalanced); however, deep-tree adaptive refinement requires breaking subtrees dynamically across ranks via a tuned Master--Worker Local Budget ($B = 256 \Rightarrow 45.57\times$ vs.\ $7.48\times$ static).
+\end{enumerate}

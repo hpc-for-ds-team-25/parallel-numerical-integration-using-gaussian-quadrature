@@ -3,45 +3,160 @@
 
 \subsection{Software Architecture and Compilation Setup}
 \label{subsec:architecture}
-% TODO (~0.5 page):
-% - Modular codebase structure: src/common/ (gauss_rule, integrands, quad_kernels, partition,
-%   adaptive_panel, cli) + 4 executables (main_serial.c, main_mpi.c, main_omp.c, main_hybrid.c).
-% - Reference GitHub repository link.
-% - Compilation flags: -O3 -std=c11 -Wall -Wextra (zero warnings) and why -ffast-math is strictly
-%   avoided (associative re-ordering breaks Kahan compensated summation).
+
+All four executables (\texttt{quad\_serial}, \texttt{quad\_mpi}, \texttt{quad\_omp}, and \texttt{quad\_hybrid}) are implemented in standard C11 within a modular repository hosted on GitHub.\footnote{\url{https://github.com/hpc-for-ds-team-25/parallel-numerical-integration-using-gaussian-quadrature}}
+To guarantee algorithmic equivalence and a fair baseline across every paradigm, all shared mathematical and infrastructure components reside in \texttt{src/common/}:
+\begin{itemize}
+	\item \textbf{Numerical core:} \texttt{gauss\_rule.\{h,c\}} (Phase~1 Newton--Raphson generator), \texttt{quad\_kernels.h} (\texttt{static inline} 1D/3D panel evaluators), \texttt{integrands.\{h,c\}} (analytical test functions and closed-form ground truths), and \texttt{adaptive\_panel.h} (heap-allocated \texttt{AdaptiveStack} and DFS refinement kernel).
+	\item \textbf{Parallel utilities \& harness:} \texttt{partition.h} (64-bit \texttt{compute\_static\_range}), \texttt{cli.\{h,c\}} (unified CLI parser and CSV logger), \texttt{integration\_config.h}, and \texttt{timer.h} (\texttt{gettimeofday}).
+	\item \textbf{Execution drivers:} \texttt{src/serial/main\_serial.c}, \texttt{src/mpi/main\_mpi.c}, \texttt{src/openmp/main\_omp.c}, and \texttt{src/hybrid/main\_hybrid.c}.
+\end{itemize}
+Every binary accepts identical CLI arguments (\texttt{--mode}, \texttt{--strategy}, \texttt{--func}, \texttt{--order}, \texttt{--panels}, \texttt{--repeats}, \texttt{--tol}, \texttt{--max-depth}, \texttt{--budget}) and emits standardized CSV rows (\texttt{impl}, \texttt{mode}, \texttt{func}, \texttt{order}, \texttt{panels}, \texttt{ranks}, \texttt{threads}, \texttt{run\_id}, \texttt{t\_nodes\_s}, \texttt{t\_eval\_s}, \texttt{t\_total\_s}, \texttt{result}, \texttt{abs\_error}), feeding directly into our automated PBS benchmark sweeps and Python plotting pipeline.
+
+All binaries are compiled via a unified \texttt{Makefile} using GCC~10.3.0 and MPICH~3.4.2 (\texttt{MPICH/3.4.2-GCC-10.3.0}) with flags \texttt{-O3 -std=c11 -Wall -Wextra -Isrc -MMD -MP} (linking \texttt{-lm}, and adding \texttt{-fopenmp} for OpenMP and Hybrid targets), building with \textbf{zero compiler warnings}.
+As discussed in Section~\ref{subsec:sequential_algorithm}, \texttt{-ffast-math} is strictly omitted: associative algebraic rewrites would allow GCC to optimize away the compensation step \texttt{(t - local\_total) - y} in Kahan summation, silently destroying machine-precision accuracy.
 
 \subsection{Core Implementation Highlights}
 \label{subsec:code_highlights}
-% TODO (~1 page):
-% Include 3--4 concise lstlisting C snippets (~10--15 lines each):
-% - 64-bit static_range partitioning & 3D index flattening.
-% - Coarse-grain Kahan vs fine-grain schedule(runtime) OpenMP kernel.
-% - MPI_THREAD_FUNNELED two-level Hybrid loop.
-% - Master--Worker adaptive loop with Local Budget (--budget B) and idle-worker wakeup.
+
+Beyond the coarse-grain OpenMP kernel already analyzed in Listing~\ref{lst:omp_loop}, three compact building blocks underpin our parallel implementations:
+
+\paragraph{1. 64-Bit Static Partitioning and 3D Flattening.}
+Listing~\ref{lst:partition_flatten} shows \texttt{compute\_static\_range} (\texttt{src/common/partition.h}), shared across MPI, OpenMP, and Hybrid drivers. Using \texttt{long long} prevents 32-bit overflow up to $1.28 \times 10^9$ panels (1D weak scaling) and $M^3$ flattened 3D indices, while distributing remainders evenly across the first $N \bmod P$ workers. In 3D mode, each linear index \texttt{idx} is decoded on the fly into $(k_x, k_y, k_z)$ via~\eqref{eq:3d_flatten}.
+
+\begin{lstlisting}[language=C, caption={64-bit static block/cyclic range computation (\texttt{src/common/partition.h}) and 3D linear index decoding.}, label={lst:partition_flatten}]
+static inline void compute_static_range(
+    long long total_items, int worker_id, int num_workers,
+    ParallelStrategy strategy, long long* start, long long* end, long long* step)
+{
+    if (strategy == STRATEGY_BLOCK) {
+        long long base = total_items / num_workers;
+        long long rem  = total_items % num_workers;
+        long long local_n = base + (worker_id < rem ? 1 : 0);
+        *step  = 1;
+        *start = worker_id * base + (worker_id < rem ? worker_id : rem);
+        *end   = *start + local_n;
+        return;
+    }
+    *step = num_workers;  *start = worker_id;  *end = total_items;
+}
+/* 3D decoding inside loop (m2 = M * M): */
+long long kx = idx / m2, ky = (idx / M) % M, kz = idx % M;
+\end{lstlisting}
+
+\paragraph{2. Two-Level Hybrid Loop (\texttt{MPI\_THREAD\_FUNNELED}).}
+Listing~\ref{lst:hybrid_loop} illustrates how \texttt{src/hybrid/main\_hybrid.c} composes MPI and OpenMP cleanly: each rank obtains its global slice (\texttt{start}, \texttt{step}, \texttt{r\_count}), then each thread partitions \texttt{r\_count} a second time, maps back to \texttt{global\_idx}, accumulates via private Kahan summation, reduces across threads into \texttt{rank\_total}, and finally executes a single 8-byte \texttt{MPI\_Reduce} from the master thread. By contrast, \texttt{omp\_fine} and \texttt{hybrid\_fine} replace the inner manual loop with \texttt{\#pragma omp parallel for schedule(runtime) reduction(+:rank\_total)}, trading Kahan compensation for runtime scheduling flexibility.
+
+\begin{lstlisting}[language=C, caption={Two-level Hybrid coarse-grain loop (\texttt{integrate\_1d\_composite\_coarse} in \texttt{src/hybrid/main\_hybrid.c}).}, label={lst:hybrid_loop}]
+compute_static_range(num_panels, rank, comm_size, strategy, &start, &end, &step);
+long long r_count = (start < end) ? ((end - 1 - start) / step + 1) : 0;
+#pragma omp parallel default(none) \
+    shared(a, h, half_h, func, rule, start, step, r_count, strategy) \
+    reduction(+:rank_total)
+{
+    long long t_start, t_end, t_step;
+    compute_static_range(r_count, omp_get_thread_num(), omp_get_num_threads(),
+                         strategy, &t_start, &t_end, &t_step);
+    double local_total = 0.0, remainder = 0.0;
+    for (long long i = t_start; i < t_end; i += t_step) {
+        double mid = a + (start + i * step) * h + half_h;
+        double y = eval_panel_1d_mid(func, mid, half_h, rule) - remainder;
+        double t = local_total + y;
+        remainder = (t - local_total) - y;  local_total = t;
+    }
+    rank_total += local_total;
+}
+MPI_Reduce(&rank_total, &global_total, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+\end{lstlisting}
+
+\paragraph{3. Bounded Master--Worker Adaptive Refinement.}
+Listing~\ref{lst:mpi_mw_worker} excerpts the worker-side Local Budget mechanism in \texttt{src/mpi/main\_mpi.c}. Stopping the DFS loop once \texttt{steps == budget} caps each worker's local excursion and packs all remaining subintervals on \texttt{local\_stack} into a single contiguous \texttt{MPI\_DOUBLE} reply buffer ($1 + 4|\mathcal{S}_{\text{loc}}|$ doubles), enabling rank~0 to split deep refinement trees dynamically across idle workers.
+
+\begin{lstlisting}[language=C, caption={Worker-side bounded adaptive refinement and reply packing (\texttt{src/mpi/main\_mpi.c}).}, label={lst:mpi_mw_worker}]
+while (stack->top > 0 && (max_steps <= 0 || steps < max_steps)) {
+    AdaptiveTask task = stack->data[--stack->top];
+    if (task.depth < 0) {
+        task.coarse_val = eval_panel_1d(func, task.l, task.r, rule);
+        task.depth = 0;
+    }
+    double m = 0.5 * (task.l + task.r);
+    double lval = eval_panel_1d(func, task.l, m, rule);
+    double rval = eval_panel_1d(func, m, task.r, rule);
+    double local_tol = tol * (task.r - task.l) * inv_domain;
+    if (fabs(lval + rval - task.coarse_val) <= local_tol || task.depth >= max_depth) {
+        double y = (lval + rval) - remainder;
+        double t = total + y;
+        remainder = (t - total) - y;  total = t;
+    } else {
+        stack_push(stack, (AdaptiveTask){m, task.r, rval, task.depth + 1});
+        stack_push(stack, (AdaptiveTask){task.l, m, lval, task.depth + 1});
+    }
+    ++steps;
+}
+/* Worker packs [partial_sum, leftover (l, r, coarse_val, depth)...] into send_buf */
+MPI_Send(send_buf, 1 + 4 * (int)local_stack.top, MPI_DOUBLE, 0, TAG_RESULT, MPI_COMM_WORLD);
+\end{lstlisting}
 
 \subsection{Comparison of Implemented Parallel Strategies}
 \label{subsec:strategy_comparison}
-% TODO (~0.5 page):
-% - Table 3: Strategy Trade-off Matrix comparing Pure MPI (block/cyclic/mw), Pure OpenMP (coarse/fine),
-%   and Hybrid (coarse/fine) across memory footprint, communication, load balance, Kahan accuracy, and ideal use case.
 
-\subsection{Synthetic Workloads, Validation, and Convergence}
+Table~\ref{tab:strategy_matrix} synthesizes the architectural trade-offs across all seven parallel strategies implemented in our benchmark suite, guiding strategy selection by hardware topology, workload regularity, and numerical accuracy requirements.
+
+\begin{table}[H]
+  \centering
+  \caption{Architectural trade-off matrix comparing all implemented parallel strategies across memory scope, communication/synchronization, load balancing, Kahan accuracy, and ideal workload.}
+  \label{tab:strategy_matrix}
+  \scriptsize
+  \setlength{\tabcolsep}{3.8pt}
+  \renewcommand{\arraystretch}{1.18}
+  \begin{tabular}{@{}l l l >{\raggedright\arraybackslash}p{2.9cm} c >{\raggedright\arraybackslash}p{3.0cm}@{}}
+    \toprule
+    \textbf{Strategy} & \textbf{Scope} & \textbf{Comm.\ / Sync} & \textbf{Load Balancing} & \textbf{Kahan} & \textbf{Ideal Use Case} \\
+    \midrule
+    \texttt{mpi\_block}    & Multi-node  & Single 8\,B \texttt{Reduce} & Static contiguous ($\pm 1$ item)     & Yes & Uniform 1D/3D grids \\
+    \texttt{mpi\_cyclic}   & Multi-node  & Single 8\,B \texttt{Reduce} & Static strided (balances 1D peaks)   & Yes & Irregular 1D composite \\
+    \texttt{mpi\_mw} ($B$) & Multi-node  & Pt2Pt Master--Worker        & Dynamic subtree splitting ($P{-}1$ workers) & Yes & Deep-tree adaptive 1D \\
+    \texttt{omp\_block/cyc}& Single node & Implicit barrier + \texttt{red.} & Static block or cyclic          & Yes & Single-node uniform / 1D peaks \\
+    \texttt{omp\_fine}     & Single node & Runtime chunk queue         & Dynamic (\texttt{dynamic}/\texttt{guided}) & No  & Single-node jitter / 1D peaks \\
+    \texttt{hybrid\_block/cyc} & Multi-node & Intra-node + $R$-rank \texttt{Reduce} & Two-level static block/cyclic & Yes & Large multi-node 1D/3D \\
+    \texttt{hybrid\_fine}  & Multi-node  & Intra-node queue + \texttt{Reduce} & Block (1D/3D) or Cyclic (adap.) + dynamic & No & Multi-node jitter / many-seed adap. \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Synthetic Workloads, Calibration, and Numerical Validation}
 \label{subsec:workloads_validation}
-% TODO (~0.75--1 page, Lecture 23 Slides 5--6):
-% - Analytical definitions of osc_1d, heavy_peak_1d (15.2% active / 85% early-return), and heavy_3d.
-% - Small / Medium / Large tier calibration (ensuring runtimes > 1 s even at P=64).
-% - Automated accuracy verification across all 4 binaries against exact analytical ground truths (~1e-16).
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{00a_integrand_profiles.png}
-%   \caption{Benchmark integrand profiles: uniform oscillatory 1D (\texttt{osc\_1d}), localized multi-peak 1D with 85\% early-return (\texttt{heavy\_peak\_1d}), and 2D cross-section of \texttt{heavy\_3d}.}
-%   \label{fig:integrand_profiles}
-% \end{figure}
+Because numerical integration benchmarks require exact analytical ground truths to validate floating-point precision down to $\sim 10^{-16}$, we designed a controlled suite of synthetic integrands in \texttt{src/common/integrands.c} spanning uniform oscillatory, adversarial spatially imbalanced, and compute-heavy 3D workloads (Figure~\ref{fig:integrand_profiles}):
+\begin{itemize}
+	\item \textbf{Exactness sanity check (\texttt{poly}):} $f(x) = x^{15} - 3x^8 + 2x^2 + 1$ on $[-1, 1]$ ($I_{\text{exact}} = 8/3$). Since an $n = 8$ Gauss--Legendre rule has algebraic precision $2n - 1 = 15$, a \emph{single} panel ($M = 1$) must recover $8/3$ to machine epsilon, verifying Phase~1 roots and weights immediately.
+	\item \textbf{Uniform oscillatory 1D (\texttt{osc\_1d}):} $f(x) = e^{-0.1x}\sin(50x) + e^{-0.2x}\cos(120x)$ on $[0, 20]$ ($I_{\text{exact}} = 0.018460050968047276$). High-frequency oscillations enforce large panel counts ($M = 20\text{M}\text{--}1.28\text{B}$) with uniform cost per panel and mixed-sign cancellation.
+	\item \textbf{Adversarial localized 1D (\texttt{heavy\_peak\_1d}):} A normalized mixture of $1{,}000$ narrow Gaussians ($\sigma = 10^{-4}$) packed inside $[0.05, 0.20] \subset [0, 1]$ ($I_{\text{exact}} = 1.0$) with an early-return guard (\texttt{return 0.0}) outside $[0.049, 0.201]$. Approximately $85\%$ of the domain is computationally trivial while $15.2\%$ triggers expensive $1{,}000$-peak evaluations, creating an adversarial load-imbalance benchmark for both composite 1D and deep-tree adaptive refinement.
+	\item \textbf{3D tensor-product (\texttt{heavy\_3d}):} $f(x, y, z) = \bigl(e^{-x}\sin(\pi x)\bigr)\bigl(e^{-y}\sin(\pi y)\bigr)\bigl(e^{-z}\sin(\pi z)\bigr)$ on $[0, 1]^3$, whose separability yields the closed-form integral $I_{\text{exact}} = \bigl(\pi(1 + e^{-1})/(1 + \pi^2)\bigr)^3 \approx 0.061794791353418359$ while forcing full 3D transcendental evaluation at all $M^3 n^3$ points.
+\end{itemize}
 
-% \begin{figure}[t]
-%   \centering
-%   \includegraphics[width=\textwidth]{00b_numerical_convergence.png}
-%   \caption{Empirical $O(h^{2n})$ convergence of composite Gauss-Legendre quadrature on \texttt{osc\_1d} and \texttt{heavy\_3d} down to double-precision machine epsilon ($\approx 2.2 \times 10^{-16}$).}
-%   \label{fig:convergence}
-% \end{figure}
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{00a_integrand_profiles.png}
+  \caption{Benchmark integrand profiles: (left)~uniform oscillatory 1D (\texttt{osc\_1d} on $[0, 20]$ with zoomed inset), (center)~adversarial multi-peak 1D (\texttt{heavy\_peak\_1d}) concentrating $1{,}000$ narrow Gaussians in $15.2\%$ of $[0, 1]$ with $85\%$ early-return, and (right)~2D cross-section of \texttt{heavy\_3d} at $z = 0.5$.}
+  \label{fig:integrand_profiles}
+\end{figure}
+
+\paragraph{Workload Tier Calibration.}
+Following good HPC benchmarking practice, all problem tiers were calibrated empirically via dedicated calibration scripts so that even the smallest tier executes for $\gtrsim 1\text{ s}$ at $P = 64$ cores (staying well above OS and MPI startup noise):
+\begin{itemize}
+	\item \textbf{Strong scaling (3D Small / Medium / Large, $n = 8$):} $M = 126$ ($1.02 \times 10^9$ evals, $\sim 1.08\text{--}1.29\text{ s}$ at $P = 64$), $M = 160$ ($2.10 \times 10^9$ evals, $\approx 2\times$ Small), and $M = 200$ ($4.10 \times 10^9$ evals, $\approx 4\times$ Small); plus \textbf{1D Strong} (\texttt{osc\_1d}, $M = 250\text{M}$, $2.0 \times 10^9$ evals).
+	\item \textbf{Weak scaling:} \texttt{osc\_1d} fixed at $20\text{M}$ panels/core ($n = 8$), scaling linearly from $20\text{M}$ ($P = 1$) to $1.28 \times 10^9$ panels ($P = 64$).
+	\item \textbf{Load balancing:} (a)~imbalanced 1D composite (\texttt{heavy\_peak\_1d}, $M = 30\text{M}, n = 8$, $T_s = 42.94\text{ s}$); and (b)~deep-tree adaptive 1D (\texttt{heavy\_peak\_1d}, $M_0 = 64$ seed panels, $n = 1$, $\tau = 10^{-10}$, $T_s = 25.54\text{ s}$), specifically calibrated with small $M_0$ and low order so only $\sim 10$ seed panels spawn deep refinement trees that cannot be balanced by static initial-panel assignment.
+\end{itemize}
+
+\paragraph{Convergence and Cross-Paradigm Validation.}
+Figure~\ref{fig:convergence} confirms the theoretical $\mathcal{O}(h^{2n})$ convergence rate of~\eqref{eq:error_1d} empirically on both \texttt{osc\_1d} ($n \in \{2, 4, 8, 16\}$) and \texttt{heavy\_3d} ($n \in \{2, 4, 8\}$): on log-log axes, higher-order curves drop steeply until plateauing smoothly at IEEE-754 double machine epsilon ($\approx 2.22 \times 10^{-16}$) without rounding blow-up.
+Across all $1{,}108$ benchmark runs logged in \texttt{results/*.csv}, every executable automatically evaluates \texttt{abs\_error = fabs(result - exact\_value)}: all Kahan-enabled Serial, MPI, OpenMP, and Hybrid runs match the analytical ground truth within $10^{-16}$ (and adaptive $\tau = 10^{-10}$ runs achieve $\sim 1.7 \times 10^{-14}$), with tiny last-ULP differences across core counts attributable solely to floating-point non-associativity in parallel reductions.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{00b_numerical_convergence.png}
+  \caption{Numerical validation of composite Gauss--Legendre quadrature on \texttt{osc\_1d} (left) and \texttt{heavy\_3d} (right), demonstrating theoretical $\mathcal{O}(h^{2n})$ convergence slopes down to IEEE-754 double-precision machine epsilon ($\approx 2.22 \times 10^{-16}$).}
+  \label{fig:convergence}
+\end{figure}
