@@ -15,7 +15,7 @@ dependency-free C code, ideal for lightweight per-rank replication.
 
 When composite quadrature scales to $10^8\text{--}10^9$ panels, standard floating-point summation suffers growing rounding errors
 and non-deterministic parallel reduction order. \textbf{Kahan compensated summation}~\cite{kahan1965further} keeps rounding error
-at $\mathcal{O}(\epsilon_{\text{mach}})$ inside each worker at negligible runtime cost---motivating our accuracy vs.\ scheduling comparison in
+at $\mathcal{O}(\epsilon_{\text{mach}})$ inside each worker at negligible runtime cost, motivating our accuracy vs. scheduling comparison in
 Section~\ref{sec:performance}.
 
 While uniform composite rules are strongly parallel, \textbf{PARINT} by de Doncker et al.~\cite{dedoncker1999parint} demonstrated that
@@ -39,30 +39,204 @@ The following subsections detail each of these three parallel architectures in t
 
 \subsection{Distributed-Memory Design: PCAM for Pure MPI}
 \label{subsec:pcam_mpi}
-% Source: docs/dev_notes/going_parallel_PCAM_pureMPI.md
-% TODO (~1 page):
-% - Partitioning: 1D panels, 3D linear index flattening (0..M^3-1), adaptive intervals [l,r].
-% - Communication: no input scatter, single 8-byte MPI_Reduce(MPI_SUM) in static modes,
-%   point-to-point Master--Worker in adaptive mode, local gauss_rule_init replication.
-% - Agglomeration: static block (remainder handling) vs static cyclic vs dynamic Master--Worker
-%   with Local Budget B (granularity trade-off and P-1 worker master overhead).
-% - Mapping: 1 rank per physical core; pack:excl vs scatter:excl trade-offs.
+
+\subsubsection{Partitioning}
+We define the finest-grain independent elementary task for each integration mode:
+\begin{itemize}
+	\item \textbf{Composite 1D}: Evaluating a single panel $k \in \{0, \dots, M-1\}$.
+	\item \textbf{Composite 3D}: Evaluating a single cubic cell $(k_x, k_y, k_z) \in [0, M)^3$, flattened into a 1D linear index
+	$\text{idx} \in \{0, \dots, M^3-1\}$ via:
+	\begin{equation}
+	  k_x = \left\lfloor \frac{\text{idx}}{M^2} \right\rfloor, \qquad
+	  k_y = \left\lfloor \frac{\text{idx}}{M} \right\rfloor \bmod M, \qquad
+	  k_z = \text{idx} \bmod M,
+	  \qquad \text{idx} \in \{0, \dots, M^3 - 1\}.
+	  \label{eq:3d_flatten}
+	\end{equation}
+	\item \textbf{Adaptive 1D}: Refining a single interval task $(l, r, I_{\text{coarse}}, d)$ popped from the refinement stack.
+\end{itemize}
+
+\paragraph{Why flatten 3D instead of partitioning only $k_x$?}
+Partitioning only along $k_x$ leaves ranks idle whenever $M < P$ and introduces noticeable remainder imbalance whenever $M$ is not divisible by $P$ (for instance, at $M = 126$ and $P = 64$, $62$ ranks process $2$ slices while $2$ ranks process only $1$).
+Flattening onto all $M^3$ cells guarantees that every rank differs by at most \textbf{1 cell}, while the integer division and modulo cost per cell is negligible compared to the $n^3 = 512$ transcendental function calls inside \texttt{eval\_cell\_3d}.
+
+\subsubsection{Communication}
+Rank~0 parses the CLI arguments once and broadcasts only the small \texttt{IntegrationConfig} struct (\texttt{MPI\_Bcast}) before timing begins; every rank computes its own panel coordinates analytically from $(a, b, M, \text{rank}, P)$, requiring \textbf{zero input array scatter}.
+As justified by Table~\ref{tab:serial_profiling}, every rank executes \texttt{gauss\_rule\_init} locally ($6\text{--}9\,\mu\text{s}$) instead of broadcasting the rule from rank~0.
+
+During Phase~2, communication depends on the workload strategy:
+\begin{itemize}
+	\item \textbf{Static modes} (Composite 1D, Composite 3D, and static Adaptive 1D) require no inter-rank communication during integration and terminate with a \textbf{single 8-byte collective reduction} (\texttt{MPI\_Reduce} with \texttt{MPI\_SUM} on rank~0), incurring only $\mathcal{O}(\log P)$ latency.
+	\item \textbf{Dynamic adaptive mode} uses point-to-point Master--Worker messaging (\texttt{MPI\_Send} and \texttt{MPI\_Recv} with \texttt{MPI\_ANY\_SOURCE} and tags \texttt{TAG\_WORK}, \texttt{TAG\_RESULT}, and \texttt{TAG\_STOP}) to dynamically distribute unfinished subintervals.
+\end{itemize}
+For accurate timing, each measured phase is preceded by \texttt{MPI\_Barrier} and local wall-clock times from \texttt{MPI\_Wtime()} are aggregated via \texttt{MPI\_Reduce(..., MPI\_MAX, 0)} so that reported runtimes capture the slowest rank (essential for exposing heterogeneous cluster stragglers in Section~\ref{sec:performance}).
+
+\subsubsection{Agglomeration}
+\paragraph{Static Block vs.\ Static Cyclic.}
+For Composite 1D, Composite 3D, and baseline Adaptive 1D, elementary tasks ($N \in \{M, M^3, M_0\}$) are grouped across $P$ ranks via \texttt{compute\_static\_range} using either contiguous block or strided cyclic assignment:
+\begin{equation}
+  \text{Block: } n_r = \left\lfloor \frac{N}{P} \right\rfloor + \mathbf{1}_{r < (N \bmod P)},
+  \qquad
+  \text{Cyclic: } \text{idx} \in \{r,\, r + P,\, r + 2P,\, \dots\} \cap [0, N).
+  \label{eq:static_partition}
+\end{equation}
+Block partitioning distributes remainder items across the first $N \bmod P$ ranks so every rank owns at most one extra task, maximizing spatial locality on uniform workloads (\texttt{osc\_1d}, \texttt{heavy\_3d}).
+However, on spatially localized integrands (\texttt{heavy\_peak\_1d}), block assignment concentrates all heavy panels on a small subset of ranks while leaving the rest idle on early-return flat regions.
+Static cyclic partitioning resolves 1D spatial clustering with zero runtime communication by interleaving panels uniformly across all ranks, though it still stalls in adaptive mode when only a few initial seed panels ($M_0 = 64$) spawn deep refinement trees.
+
+\paragraph{Dynamic Master--Worker with Local Budget $B$.}
+To balance deep, unpredictable adaptive refinement trees, we implement a distributed Master--Worker scheme (Algorithm~\ref{alg:mpi_mw}) where rank~0 manages a global task pool $\mathcal{P}$ and a Kahan-compensated total, while ranks $1, \dots, P-1$ act as workers.
+A naive task-bag approach---where a worker refines an assigned interval all the way to convergence---still suffers severe load imbalance whenever one worker becomes trapped inside a deep localized peak while all other workers finish and sit idle.
+Instead, each worker runs \texttt{eval\_adaptive\_bounded} for \textbf{at most $B$ bisection steps} per assignment: if its local stack empties early, it returns only its \texttt{partial\_sum}; if the budget expires mid-tree, it packs both \texttt{partial\_sum} and all unexpanded subintervals still on its local stack ($1 + 4|\mathcal{S}_{\text{loc}}|$ doubles) back to rank~0, which immediately redistributes those subtrees to idle workers.
+
+This design exposes two key trade-offs validated in Section~\ref{subsec:load_balancing}:
+\begin{itemize}
+	\item \textbf{Granularity U-curve:} Setting $B$ too small (e.g., $B = 16$) generates excessive point-to-point messages and saturates the master; setting $B$ too large (e.g., $B = 10^6$, effectively unbounded) degenerates into a static task bag that fails to split deep trees. An intermediate budget ($B = 256$) amortizes communication latency while keeping all workers busy.
+	\item \textbf{Master fixed overhead:} Because rank~0 coordinates without integrating, only $P - 1$ ranks perform numerical work. At $P = 2$, only $1$ worker executes alongside messaging overhead (slower than serial), whereas at $P = 64$ the $1/P$ coordination loss is negligible ($63/64 = 98.4\%$ active workers).
+\end{itemize}
+
+\begin{algorithm}[H]
+\caption{MPI Master--Worker Adaptive 1D Integration with Local Budget $B$}
+\label{alg:mpi_mw}
+\small
+\begin{algorithmic}[1]
+\If{$\text{rank} = 0$} \Comment{Master: manages global pool and Kahan total}
+  \State Initialize global task stack $\mathcal{P}$, idle queue $\mathcal{I} \gets \{1, \dots, P-1\}$, $\text{next} \gets 0$, $\text{active} \gets 0$, $\text{total} \gets 0$, $c \gets 0$
+  \State Dispatch tasks from $\mathcal{P}$ or initial panels $[a + k h, a + (k+1)h]$ to workers in $\mathcal{I}$ via \texttt{TAG\_WORK}
+  \While{$\text{active} > 0$}
+    \State \texttt{MPI\_Recv}$(\text{buf}, \text{MPI\_ANY\_SOURCE}, \texttt{TAG\_RESULT}, \text{status})$ \Comment{$\text{buf} = [\text{partial\_sum},\, \text{leftover tasks}]$}
+    \State $\text{active} \gets \text{active} - 1$; \quad push $\text{status.MPI\_SOURCE}$ onto $\mathcal{I}$
+    \State Accumulate $\text{buf}[0]$ into $(\text{total}, c)$ via Kahan summation~\cite{kahan1965further}
+    \State Push all returned leftover tasks $(l, r, I_{\text{coarse}}, d)$ from $\text{buf}$ onto $\mathcal{P}$
+    \While{$\mathcal{I} \neq \emptyset$ \textbf{and} ($\mathcal{P} \neq \emptyset$ \textbf{or} $\text{next} < M_0$)}
+      \State Pop task from $\mathcal{P}$ (or create next initial seed panel $\text{next}\text{++}$); send via \texttt{TAG\_WORK}; $\text{active} \gets \text{active} + 1$
+    \EndWhile
+  \EndWhile
+  \For{$w = 1$ \textbf{to} $P - 1$} \texttt{MPI\_Send}$(\emptyset, w, \texttt{TAG\_STOP})$ \EndFor
+  \State \Return $\text{total}$
+\Else \Comment{Worker ($1 \le \text{rank} < P$): bounded local refinement}
+  \Loop
+    \State \texttt{MPI\_Recv}$(\text{task}, 0, \text{MPI\_ANY\_TAG}, \text{status})$; \quad \textbf{if} $\text{status.MPI\_TAG} = \texttt{TAG\_STOP}$ \textbf{then break}
+    \State Push $\text{task}$ onto local stack $\mathcal{S}_{\text{loc}}$; \quad $\text{partial\_sum} \gets 0$; \quad $\text{steps} \gets 0$
+    \While{$\mathcal{S}_{\text{loc}} \neq \emptyset$ \textbf{and} $\text{steps} < B$} \Comment{Enforce Local Budget $B$}
+      \State Pop interval, evaluate $I_{\text{left}}, I_{\text{right}}$; accept via~\eqref{eq:adaptive_criterion} into $\text{partial\_sum}$ (Kahan) or push children onto $\mathcal{S}_{\text{loc}}$
+      \State $\text{steps} \gets \text{steps} + 1$
+    \EndWhile
+    \State Pack $(\text{partial\_sum}, \mathcal{S}_{\text{loc}})$ into $\text{buf}$ ($1 + 4|\mathcal{S}_{\text{loc}}|$ doubles) and \texttt{MPI\_Send}$(\text{buf}, 0, \texttt{TAG\_RESULT})$
+  \EndLoop
+\EndIf
+\end{algorithmic}
+\end{algorithm}
+
+\subsubsection{Mapping}
+In Pure MPI, we map \textbf{one MPI rank per physical core} to avoid CPU/FPU oversubscription on our compute-bound kernel.
+At the PBS scheduler level, we explicitly compare two exclusive node-placement policies:
+\begin{itemize}
+	\item \textbf{\texttt{place=pack:excl}} packs all ranks onto the minimum number of exclusive nodes, minimizing inter-node network traffic and eliminating cross-node CPU heterogeneity, but saturating all cores on a single node and triggering deeper Intel all-core Turbo frequency throttling.
+	\item \textbf{\texttt{place=scatter:excl}} spreads ranks across multiple exclusive nodes (e.g., $4\text{ nodes} \times 16\text{ cores}$), enabling scaling past single-node limits and preserving higher per-core Turbo headroom, at the cost of inter-node communication and exposure to heterogeneous straggler nodes (quantified in Section~\ref{subsec:strong_mpi}).
+\end{itemize}
 
 \subsection{Shared-Memory Design: OpenMP and Data Dependence Analysis}
 \label{subsec:openmp_design}
-% Source: docs/dev_notes/going_parallel_openmp.md & docs/dev_notes/gauss_integration_data_deps.ods
-% TODO (~1 page, MANDATORY Lecture 23 Slide 7):
-% - Coarse-grain (#pragma omp parallel + per-thread Kahan) vs Fine-grain (omp parallel for schedule(runtime)).
-% - 3D flattening vs collapse(3) rationale.
-% - Line-numbered code snippet of the core OpenMP loop.
-% - Table 2: OpenMP Data Dependences Table (ID, Memory Location, Earlier Statement,
-%   Later Statement, Loop-carried?, Kind of Dataflow [Flow/Anti/Output], Comments/Resolution).
+
+Unlike Pure MPI, where each process operates in an isolated address space, OpenMP~\cite{openmp50} executes threads within a single shared-memory process on one cluster node.
+The PCAM task decomposition remains identical to Section~\ref{subsec:pcam_mpi}, but parallel correctness now hinges on explicit data-sharing semantics and loop-level data dependence analysis.
+
+\subsubsection{Coarse-Grain vs.\ Fine-Grain OpenMP Designs}
+Every OpenMP directive in \texttt{src/openmp/main\_omp.c} enforces \texttt{default(none)} so the compiler statically verifies that every variable is explicitly classified as \texttt{shared}, loop-local private, or part of a \texttt{reduction}.
+We implement and compare two distinct parallelization granularities across all three integration modes:
+\begin{itemize}
+	\item \textbf{Coarse-grain (\texttt{omp\_block}, \texttt{omp\_cyclic}):} Opens a plain \texttt{\#pragma omp parallel} region (Listing~\ref{lst:omp_loop}) where each thread queries \texttt{omp\_get\_thread\_num()} and \texttt{omp\_get\_num\_threads()} and partitions the iteration space via \texttt{compute\_static\_range}. Each thread maintains its own private Kahan state (\texttt{local\_total}, \texttt{remainder}) with zero runtime scheduling overhead, contributing once to \texttt{reduction(+:global\_total)} at the implicit barrier. Its limitation is purely static work distribution.
+	\item \textbf{Fine-grain (\texttt{omp\_fine}):} Parallelizes the panel loop directly with \texttt{\#pragma omp parallel for schedule(runtime) reduction(+:total)}, allowing \texttt{static}, \texttt{dynamic}, and \texttt{guided} schedules to be evaluated via \texttt{OMP\_SCHEDULE} without recompilation. This absorbs core jitter and unbalanced 1D workloads dynamically, but forfeits per-thread Kahan compensation (degrading numerical accuracy by $12.5\times\text{--}80\times$ in Section~\ref{sec:performance}) and incurs chunk-dispatch overhead.
+\end{itemize}
+
+\paragraph{3D Flattening vs.\ \texttt{collapse(3)} and Adaptive 1D.}
+For Composite 3D, we manually flatten $(k_x, k_y, k_z) \in [0, M)^3$ via~\eqref{eq:3d_flatten} instead of applying \texttt{collapse(3)}. Because \texttt{collapse(3)} requires perfectly nested loops with no intermediate statements, manual flattening keeps the exact same index arithmetic across Pure MPI, OpenMP coarse/fine, and Hybrid implementations.
+For Adaptive 1D, each thread allocates a private \texttt{AdaptiveStack} once inside the parallel region so refinements proceed without locking; in \texttt{omp\_fine}, \texttt{\#pragma omp for schedule(runtime)} (e.g., \texttt{dynamic,1}) dynamically balances initial seed panels across threads without dedicating a master core, though granularity remains bounded by one full seed panel.
+
+\subsubsection{OpenMP Data Dependence Analysis}
+Guided by the serial profiling results (Table~\ref{tab:serial_profiling}), Phase~2 quadrature evaluation accounts for $>99.9999\%$ of execution time and is the target OpenMP kernel.
+Listing~\ref{lst:omp_loop} shows the coarse-grain Composite 1D parallel loop from \texttt{src/openmp/main\_omp.c}, and Table~\ref{tab:omp_deps} presents the complete loop-level data dependence analysis (classifying loop-carried status, dataflow kind---Flow/RAW, Anti/WAR, Output/WAW---and OpenMP resolution).
+Composite 3D exhibits the exact same dependence pattern with privatized cell coordinates (\texttt{kx, ky, kz, mx, my, mz, cell\_vol}), whereas Adaptive 1D adds loop-carried dependences on the mutating stack (\texttt{stack, top, capacity}), included in Row~10 of Table~\ref{tab:omp_deps}.
+
+\begin{lstlisting}[language=C, caption={Core coarse-grain OpenMP Phase~2 loop (\texttt{integrate\_1d\_composite\_coarse} in \texttt{src/openmp/main\_omp.c}), with line numbers referenced in Table~\ref{tab:omp_deps}.}, label={lst:omp_loop}]
+#pragma omp parallel default(none) \
+    shared(func, a, h, half_h, num_panels, rule, strategy) \
+    reduction(+:global_total)
+{
+    int tid = omp_get_thread_num(), nt = omp_get_num_threads();
+    long long start, end, step;
+    compute_static_range(num_panels, tid, nt, strategy,
+                         &start, &end, &step);
+    double local_total = 0.0, remainder = 0.0;
+    for (long long i = start; i < end; i += step) {
+        double mid = a + i * h + half_h;
+        double panel_area = eval_panel_1d_mid(func, mid, half_h, rule);
+        double y = panel_area - remainder;
+        double t = local_total + y;
+        remainder = (t - local_total) - y;
+        local_total = t;
+    }
+    global_total += local_total;
+}
+\end{lstlisting}
+
+\begin{table}[H]
+  \centering
+  \caption{OpenMP data dependence analysis of the target Phase~2 quadrature loop (Listing~\ref{lst:omp_loop}, lines~10--17) and the adaptive stack extension (Adaptive 1D). Earlier/Later entries follow the format \texttt{Line / Iteration / Access} (W = Write, R = Read).}
+  \label{tab:omp_deps}
+  \scriptsize
+  \setlength{\tabcolsep}{3.5pt}
+  \renewcommand{\arraystretch}{1.18}
+  \begin{tabular}{@{}r l l l c l >{\raggedright\arraybackslash}p{4.1cm}@{}}
+    \toprule
+    \textbf{ID} & \textbf{Memory Loc.} & \textbf{Earlier Stmt} & \textbf{Later Stmt} & \textbf{Loop-carried?} & \textbf{Dataflow Kind} & \textbf{OpenMP Resolution} \\
+    \midrule
+    1  & \texttt{mid}                  & L11 / $i$ / W     & L12 / $i$ / R     & No  & Flow (RAW)\textsuperscript{*}      & Privatized (loop-local declaration) \\
+    2  & \texttt{panel\_area}          & L12 / $i$ / W     & L13 / $i$ / R     & No  & Flow (RAW)\textsuperscript{*}      & Privatized (loop-local declaration) \\
+    3  & \texttt{y}                    & L13 / $i$ / W     & L14--15 / $i$ / R & No  & Flow (RAW)\textsuperscript{*}      & Privatized (loop-local declaration) \\
+    4  & \texttt{t}                    & L14 / $i$ / W     & L15--16 / $i$ / R & No  & Flow (RAW)\textsuperscript{*}      & Privatized (loop-local declaration) \\
+    5  & \texttt{remainder}            & L15 / $i$ / W     & L13 / $i{+}1$ / R & Yes & Flow (RAW)                         & Per-thread private Kahan state (L9; omitted in \texttt{omp\_fine}) \\
+    6  & \texttt{remainder}            & L13 / $i$ / R     & L15 / $i{+}1$ / W & Yes & Anti (WAR), Output\textsuperscript{\dag} & Per-thread private Kahan state (L9) \\
+    7  & \texttt{local\_total}         & L16 / $i$ / W     & L14--15 / $i{+}1$ / R & Yes & Flow (RAW)                     & Per-thread Kahan + \texttt{reduction(+:global\_total)} (L3, L18) \\
+    8  & \texttt{local\_total}         & L14--15 / $i$ / R & L16 / $i{+}1$ / W & Yes & Anti (WAR), Output\textsuperscript{\dag} & Per-thread Kahan + \texttt{reduction(+:global\_total)} (L3, L18) \\
+    9  & \texttt{a, h, half\_h, func, rule} & L11--12 / $i$ / R & L11--12 / $j$ / R & No & None (Read-only)                 & Explicitly \texttt{shared(...)} under \texttt{default(none)} (L1--2) \\
+    10 & \texttt{stack, top, capacity} & \texttt{push/pop} / $i$ / W & \texttt{pop/push} / $i{+}1$ / R,W & Yes & Flow, Anti, Output & Adaptive 1D: one private \texttt{AdaptiveStack} per thread + \texttt{schedule(runtime)} \\
+    \bottomrule
+  \end{tabular}
+  \par\vspace{0.3em}
+  \begin{minipage}{\linewidth}
+    \raggedright\scriptsize
+    \textsuperscript{*}If declared outside the loop as shared scalars, temporaries \texttt{mid, panel\_area, y, t} would also induce loop-carried Anti (WAR) and Output (WAW) hazards across iterations $i \to i{+}1$; declaring them inside the loop body eliminates all cross-iteration dependences.
+    \textsuperscript{\dag}Output (WAW) occurs between L15/L16 at iteration $i$ and L15/L16 at iteration $i{+}1$.
+  \end{minipage}
+\end{table}
+
+\subsubsection{Thread Mapping and Timing}
+Pure OpenMP is confined to a single cluster node. Because our kernel is strictly FPU/compute-bound, we bind \textbf{one OpenMP thread per physical core} via \texttt{OMP\_NUM\_THREADS=$T$}, \texttt{OMP\_PLACES=cores}, and \texttt{OMP\_PROC\_BIND=close}, preventing thread migration and oversubscription.
+Execution time is recorded with \texttt{omp\_get\_wtime()} around Phase~1 and Phase~2; no explicit barrier is required because every OpenMP parallel region ends with an implicit barrier.
 
 \subsection{Hybrid MPI + OpenMP Two-Level Design}
 \label{subsec:hybrid_design}
-% Source: docs/dev_notes/going_parallel_hybrid.md
-% TODO (~0.5--0.75 page):
-% - Two-level parallelism (R MPI ranks x T OpenMP threads = P cores).
-% - MPI_THREAD_FUNNELED rationale vs MPI_THREAD_MULTIPLE lock overhead.
-% - Coarse vs fine hybrid combinations (note block inter-rank in 1D fine vs cyclic in adaptive fine).
-% - Disjoint core pinning (OMP_PLACES=cores, OMP_PROC_BIND=close, -bind-to core:T when -ppn > 1).
+
+To match the hierarchical architecture of modern HPC clusters---multi-core shared-memory nodes interconnected over a network---our hybrid implementation (\texttt{src/hybrid/main\_hybrid.c}) combines $R$ distributed MPI ranks with $T$ shared-memory OpenMP threads per rank, for $P = R \times T$ total cores.
+
+\paragraph{Thread-Safety Level (\texttt{MPI\_THREAD\_FUNNELED}).}
+The hybrid runtime initializes MPI via \texttt{MPI\_Init\_thread(..., MPI\_THREAD\_FUNNELED, \&provided)} and verifies \texttt{provided >= MPI\_THREAD\_FUNNELED}.
+Under this model, only the master thread of each rank invokes MPI calls (\texttt{MPI\_Barrier}, \texttt{MPI\_Wtime}, \texttt{MPI\_Reduce}), strictly outside all OpenMP parallel regions.
+This guarantees thread safety while avoiding the internal mutex-locking overhead imposed by \texttt{MPI\_THREAD\_MULTIPLE}.
+
+\paragraph{Two-Level Decomposition (Coarse vs.\ Fine Hybrid).}
+Work distribution proceeds in two nested stages:
+\begin{itemize}
+	\item \textbf{Hybrid Coarse (\texttt{hybrid\_block}, \texttt{hybrid\_cyclic}):} Each MPI rank calls \texttt{compute\_static\_range} to obtain its rank slice (\texttt{start}, \texttt{step}, count $r_{\text{count}}$). Inside \texttt{\#pragma omp parallel}, every thread calls \texttt{compute\_static\_range} a second time on $[0, r_{\text{count}})$, recovers each global index via \texttt{global\_idx = start + i * step}, integrates using per-thread Kahan summation, reduces across threads into \texttt{rank\_total}, and finally performs a single 8-byte \texttt{MPI\_Reduce(..., MPI\_SUM, 0)} across the $R$ ranks.
+	\item \textbf{Hybrid Fine (\texttt{hybrid\_fine}):} MPI partitions indices across ranks first, and each rank executes \texttt{\#pragma omp parallel for schedule(runtime)} (or a per-thread private \texttt{AdaptiveStack} with \texttt{\#pragma omp for schedule(runtime)} in adaptive mode). Notably, \texttt{hybrid\_fine} uses \texttt{STRATEGY\_BLOCK} across MPI ranks in 1D/3D composite modes---meaning intra-node dynamic scheduling cannot compensate for inter-rank imbalance on \texttt{heavy\_peak\_1d}---whereas adaptive fine mode uses \texttt{STRATEGY\_CYCLIC} across ranks to spread localized peaks across nodes before intra-node dynamic scheduling (validated in Section~\ref{subsec:load_balancing}).
+\end{itemize}
+
+\paragraph{Disjoint Core Pinning and Architectural Trade-offs.}
+On PBS allocations with $R_{\text{node}}$ ranks per node and $T$ threads per rank, we enforce $R_{\text{node}} \times T \le \text{physical cores per node}$.
+When running a single rank per node (\texttt{-ppn 1}, e.g., $4 \times 16$), setting \texttt{OMP\_PLACES=cores} and \texttt{OMP\_PROC\_BIND=close} cleanly maps each thread to a distinct core.
+However, when multiple MPI ranks share a node (\texttt{-ppn > 1}, e.g., $8 \times 8$ or $16 \times 4$), \texttt{OMP\_PROC\_BIND=close} alone causes every rank to bind its $T$ threads onto the \emph{same} first $T$ cores, producing severe oversubscription (a $2\times$ slowdown diagnosed in Section~\ref{subsec:strong_hybrid}).
+We resolve this by pairing OpenMP affinity with disjoint MPI process binding (\texttt{mpiexec -bind-to "core:\$T"}), assigning each rank an isolated slice of $T$ physical cores.
+
+Compared to Pure MPI, the hybrid design lowers per-node process count and memory duplication (one \texttt{GaussRule} and MPI context per rank instead of per core) and shrinks the \texttt{MPI\_Reduce} collective tree from $\log_2 P$ to $\log_2 R$---yielding up to $13\%$ faster runtimes at $4 \times 16$ vs.\ $64 \times 1$ on \texttt{osc\_1d} (Section~\ref{subsec:strong_hybrid})---at the modest cost of OpenMP fork/join overhead and explicit thread-pinning management.
